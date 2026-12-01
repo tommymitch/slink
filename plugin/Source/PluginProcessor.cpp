@@ -116,7 +116,8 @@ void SlinkProcessor::handleCommand (const Command& c) noexcept
     {
         case Command::Type::grab:    voice.grab (c.lump, c.a); break;
         case Command::Type::drag:    voice.dragTo (c.a, c.b); break;
-        case Command::Type::release: voice.release(); break;
+        case Command::Type::field:   voice.setForceField (c.a, c.b, c.c, c.d); break;
+        case Command::Type::release: voice.release(); voice.clearForceField(); break;
         case Command::Type::reset:   voice.reset(); break;
     }
 }

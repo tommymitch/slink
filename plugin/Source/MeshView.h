@@ -12,7 +12,8 @@ namespace slink::plugin
 {
 
 /** Draws the mesh from the processor's position snapshot, once per display
-    refresh, and turns mouse drags into grab / drag / release requests.
+    refresh, and turns mouse gestures into touch requests: grab / drag, or a
+    push / pull force field that follows the mouse while the button is down.
     Plain JUCE graphics: a stand-in until the GPU renderer (backlog).
 
     Displacements are tiny compared with the mesh, so they can be exaggerated
@@ -21,18 +22,25 @@ namespace slink::plugin
 class MeshView final : public juce::Component
 {
 public:
+    enum class TouchMode { grab, push, pull };
+
     MeshView (const Topology& topology, MeshSnapshot& snapshot);
     ~MeshView() override;
 
     void setExaggeration (float amount) noexcept { exaggeration = amount; repaint(); }
 
-    /** Grab patch radius in mesh units (the mesh is 1 across). */
-    void setGrabRadius (float radius) noexcept { grabRadius = radius; repaint(); }
-    float getGrabRadius() const noexcept { return grabRadius; }
+    /** Touch radius (grab patch or force field) in mesh units (the mesh is 1 across). */
+    void setTouchRadius (float radius) noexcept { touchRadius = radius; repaint(); }
+    float getTouchRadius() const noexcept { return touchRadius; }
+
+    /** Ends any touch in progress. */
+    void setTouchMode (TouchMode mode);
+    TouchMode getTouchMode() const noexcept { return touchMode; }
 
     std::function<void (std::uint32_t lump, float radius)> onGrab;
     std::function<void (float dx, float dy)> onDrag;   // mesh units from the grab point
-    std::function<void()> onRelease;
+    std::function<void (float x, float y)> onField;    // field centre, mesh units (press and drag)
+    std::function<void()> onRelease;                   // ends a grab or a field
 
     void paint (juce::Graphics&) override;
     void resized() override { updateTransform(); }
@@ -47,8 +55,9 @@ private:
     void updateTransform();
     juce::Point<float> toScreen (float x, float y) const noexcept;
     juce::Point<float> displayed (std::uint32_t lump) const noexcept;
+    juce::Point<float> toMesh (juce::Point<float> screen) const noexcept;
     std::optional<std::uint32_t> nearestLump (juce::Point<float> screen) const noexcept;
-    void endGrab();
+    void endTouch();
 
     const Topology& topology;
     MeshSnapshot& snapshot;
@@ -56,11 +65,13 @@ private:
 
     std::vector<bool> isScan;
     float exaggeration = 1.0f;
-    float grabRadius = 0.05f;
+    float touchRadius = 0.05f;
+    TouchMode touchMode = TouchMode::grab;
 
     std::optional<juce::Point<float>> hover;    // mouse position while over the view
-    std::optional<std::uint32_t> grabbedLump;   // set between mouseDown and mouseUp
+    std::optional<std::uint32_t> grabbedLump;   // grab: set between mouseDown and mouseUp
     juce::Point<float> grabMouseStart;
+    bool fieldOn = false;                       // push / pull: set between mouseDown and mouseUp
 
     // Mesh-to-screen transform.
     float scale = 1.0f, offsetX = 0.0f, offsetY = 0.0f;

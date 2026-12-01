@@ -60,6 +60,7 @@ So each later stage can be judged by ear as well as by benchmark numbers.
 - [ ] SIMD: batch springs by graph colouring so no batch shares a lump, if profiling says it's worth it
 - [ ] Goal: **audio-rate physics at 64-sample blocks with max load < 50%**
 - [ ] Benchmark and record each change
+- [ ] **Float precision floor at audio rate (time-scaled):** each step moves a lump by ~4e-8, below float resolution for a coordinate near 0.5 (~6e-8), so motion never fully settles and leaves a tiny limit cycle (residual speed ~6.5e-5 at default stiffness, ~2e-3 at the guard maximum; displacement ~1e-7, about -140 dB, inaudible). Storing displacement from rest instead of absolute position would fix it (and improve precision generally); fold into the layout work.
 
 ### Stage 3: Slink plugin (builds on the 1b target)
 - [x] Physics rate derived from the host sample rate (fixed rates, or "audio rate" = the host's rate)
@@ -73,11 +74,13 @@ So each later stage can be judged by ear as well as by benchmark numbers.
 ### Stage 4: editor and interaction
 - [x] Mesh view drawn from the snapshot (plain JUCE graphics; the GPU renderer is in the backlog)
 - [x] Touch: grab and drag. Click near the mesh to grab a patch (radius = "Grab size", raised-cosine falloff) and drag it; releasing plucks the mesh, a fast drag flings it. Grabbed lumps are held kinematically (masks only: constraints and homes are untouched), the drag is smoothed over 5 ms so block-rate updates don't click, and release hands over the drag velocity. Drags are divided by the view exaggeration, so the grabbed lump stays under the mouse. Tested in both time modes at 60 Hz, 1 kHz and 48 kHz; no cost when not grabbing.
-- [ ] Touch modes, as a selector: force field (push/pull without pinning), stick/unstick (pin lumps where they are), paint a spatial harmonic
+- [x] Touch mode selector: Grab / Push / Pull, sharing the touch size. Push / pull is a radial force field (raised-cosine falloff, per unit mass like gravity) that is on while the mouse is down and follows a drag, so you can stir the mesh. Its centre is softened so the field's own stiffness stays inside the integrator's stable range (only limits strong pulls at low physics rates / legacy mode). Strength 0.001-1 (default 0.1): pull at 0.3 is about as loud as a full-velocity note, push about 5x quieter. Stability: 960-case sweep (both modes, 30 Hz-48 kHz, k 0.8 and guard max, m 0.1/1, strength to 3, radius 0.005-0.2, stirred for 1 s then released): all finite and all decay under heavy damping down to the float floor (stage 2 item).
+- [ ] Touch modes still to do: stick/unstick (pin lumps where they are), paint a spatial harmonic
 - [x] Toggles: free edges, gravity, drift (as parameters)
 - [ ] Animate toggle (pause the display), if still wanted
 
 ## Backlog (later, not scheduled)
+- [ ] **Save touch settings?** Touch mode, size and strength (and the view exaggeration) are display-only editor controls and reset when the editor reopens. Revisit whether they should be saved plugin state.
 - [ ] **Scan offset as a timbre control?** With the old built-shape home, a static offset made the scan read mostly radial motion (smoother sound). Re-introducing an adjustable offset could give a continuous control between that and the settled shape's rectified sound.
 - [ ] **Hit strength vs chaos:** normal hits (up to ~0.13 displacement on a 0.033 ring spacing) drive the mesh into a chaotic regime. Consider making the excitation shape and strength a parameter, and decide whether chaos is a feature.
 - [ ] **3D sphere:** a mass-spring sphere, scanned along a path on its surface while the sphere spins. Needs 3D state (`z, vz`), a sphere builder, and a scan path that moves relative to the rotating body.
@@ -118,3 +121,4 @@ The **max** column matters most, because one late block is an audible dropout. I
 | 1b | slink-core | 48 kHz (audio rate) | 64 | 42.3% | 48.5% | 60.0% | Guard + optional compression cap: no change in cost (max is OS jitter; time-scaled 53.6%) |
 | 1c | slink-core | 48 kHz (audio rate) | 64 | 42.4% | 48.6% | 70.1% | Homing force in the integrate loop: +2% until specialised (loop compiled with/without homing); now back to stage 1 cost. Max is a single OS outlier (time-scaled 57.4%) |
 | 4 | slink-core | 48 kHz (audio rate) | 64 | 41.3% | 47.6% | 121.7% | Touch grab (one branch per step when not grabbing): no change in cost. Max is OS jitter on a loaded machine (load average 5.6; time-scaled 108.9%) |
+| 4 | slink-core | 48 kHz (audio rate) | 64 | 42.9% | 48.3% | 56.0% | Touch force field (another branch per step when off): within noise (load average 7) |

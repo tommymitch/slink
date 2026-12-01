@@ -15,13 +15,14 @@ struct Command
     {
         grab,       // lump, a = radius
         drag,       // a, b = offset from the grab point (mesh units)
-        release,
+        field,      // a, b = centre (mesh units), c = radius, d = acceleration (> 0 push, < 0 pull)
+        release,    // ends a grab or a force field
         reset
     };
 
     Type type = Type::reset;
     std::uint32_t lump = 0;
-    float a = 0.0f, b = 0.0f;
+    float a = 0.0f, b = 0.0f, c = 0.0f, d = 0.0f;
 };
 
 /** Lock-free GUI -> audio command queue (single producer: the message thread;

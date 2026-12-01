@@ -73,6 +73,7 @@ void Voice::setPitch (int noteNumber) noexcept
 void Voice::reset() noexcept
 {
     numGrabbed = 0;                 // resetState() rebuilds the masks the grab changed
+    fieldActive = false;
     resetState (topology, state);
     applyFreeEdges();
     scan.reset();
@@ -249,6 +250,46 @@ void Voice::applyGrab() noexcept
     }
 }
 
+void Voice::setForceField (float x, float y, float radius, float acceleration) noexcept
+{
+    fieldX = x;
+    fieldY = y;
+    fieldRadius = std::max (radius, 1.0e-3f);
+    fieldAccel = acceleration;
+    fieldActive = true;
+}
+
+void Voice::applyForceField() noexcept
+{
+    // Applied as a velocity kick of accelDt * a before the step: the same as an
+    // extra force in the integrator, so it scales with the time mode like gravity.
+    const float r = fieldRadius;
+    const float accel = fieldAccel / std::max (params.mass, 1.0e-6f);
+
+    // The field is a * w * d / sqrt(d^2 + soft^2), so its stiffness near the centre
+    // is |a| / soft. Soft is at least r / 4 (smooth direction through the centre),
+    // and large enough that stiffness * dt^2 <= 0.25, like the springs' stability
+    // guard. That only bites at low physics rates (and in legacy mode), where a
+    // strong pull would otherwise make the lumps it gathers explode.
+    const float dt2 = stepParams.accelDt * stepParams.velDt;
+    const float soft = std::max (0.25f * r, std::abs (accel) * dt2 / 0.25f);
+    const float soft2 = soft * soft;
+    const float kick = stepParams.accelDt * accel;
+
+    for (std::uint32_t i = 0; i < topology.numLumps; ++i)
+    {
+        const float dx = state.x[i] - fieldX, dy = state.y[i] - fieldY;
+        const float d2 = dx * dx + dy * dy;
+        if (d2 >= r * r)
+            continue;
+        const float d = std::sqrt (d2);
+        const float w = 0.5f * (1.0f + std::cos (std::numbers::pi_v<float> * d / r));
+        const float g = kick * w * state.filterMask[i] / std::sqrt (d2 + soft2);   // free lumps only
+        state.vx[i] += g * dx * state.accelMaskX[i];
+        state.vy[i] += g * dy * state.accelMaskY[i];
+    }
+}
+
 void Voice::render (float* output, int numSamples) noexcept
 {
     for (int i = 0; i < numSamples; ++i)
@@ -260,6 +301,8 @@ void Voice::render (float* output, int numSamples) noexcept
             stepPhase -= sampleRate;
             if (numGrabbed > 0)
                 applyGrab();
+            if (fieldActive)
+                applyForceField();
             step (topology, state, stepParams);
             scan.capture (topology, state);
         }

@@ -26,24 +26,56 @@ SlinkEditor::SlinkEditor (SlinkProcessor& p)
     exaggerationLabel.setFont (juce::FontOptions (13.0f));
     addAndMakeVisible (exaggerationLabel);
 
-    // Touch: drag on the mesh to grab it (not a plugin parameter, like the exaggeration).
+    // Touch (display-only settings, like the exaggeration; see ToDo.md backlog).
     auto& proc = slinkProcessor;   // captured directly: the view may call onRelease while the editor is being destroyed
     meshView.onGrab    = [&proc] (std::uint32_t lump, float radius) { proc.grab (lump, radius); };
     meshView.onDrag    = [&proc] (float dx, float dy) { proc.drag (dx, dy); };
     meshView.onRelease = [&proc] { proc.release(); };
+    meshView.onField   = [this] (float x, float y)
+    {
+        // Strength is the field's acceleration per unit mass, in the same units as gravity.
+        const float a = (float) strength.getValue();
+        slinkProcessor.forceField (x, y, meshView.getTouchRadius(),
+                                   meshView.getTouchMode() == MeshView::TouchMode::pull ? -a : a);
+    };
 
-    grabSize.setSliderStyle (juce::Slider::LinearHorizontal);
-    grabSize.setTextBoxStyle (juce::Slider::TextBoxRight, false, 50, 20);
-    grabSize.setRange (0.005, 0.2, 0.001);
-    grabSize.setSkewFactorFromMidPoint (0.05);
-    grabSize.onValueChange = [this] { meshView.setGrabRadius ((float) grabSize.getValue()); };
-    grabSize.setValue (0.05);
-    grabSize.setTooltip ("Radius of the patch a drag grabs (the mesh is 1 across)");
-    addAndMakeVisible (grabSize);
+    touchMode.addItemList ({ "Grab", "Push", "Pull" }, 1);
+    touchMode.onChange = [this]
+    {
+        const auto mode = (MeshView::TouchMode) std::clamp (touchMode.getSelectedItemIndex(), 0, 2);
+        meshView.setTouchMode (mode);
+        strength.setEnabled (mode != MeshView::TouchMode::grab);
+        strengthLabel.setEnabled (strength.isEnabled());
+    };
+    touchMode.setTooltip ("Grab: drag the mesh. Push / pull: hold to push lumps away from (or pull them towards) the mouse; drag to stir");
+    addAndMakeVisible (touchMode);
 
-    grabSizeLabel.setText ("Grab size", juce::dontSendNotification);
-    grabSizeLabel.setFont (juce::FontOptions (13.0f));
-    addAndMakeVisible (grabSizeLabel);
+    touchSize.setSliderStyle (juce::Slider::LinearHorizontal);
+    touchSize.setTextBoxStyle (juce::Slider::TextBoxRight, false, 50, 20);
+    touchSize.setRange (0.005, 0.2, 0.001);
+    touchSize.setSkewFactorFromMidPoint (0.05);
+    touchSize.onValueChange = [this] { meshView.setTouchRadius ((float) touchSize.getValue()); };
+    touchSize.setValue (0.05);
+    touchSize.setTooltip ("Radius of the touch (the mesh is 1 across)");
+    addAndMakeVisible (touchSize);
+
+    touchSizeLabel.setText ("Size", juce::dontSendNotification);
+    touchSizeLabel.setFont (juce::FontOptions (13.0f));
+    addAndMakeVisible (touchSizeLabel);
+
+    strength.setSliderStyle (juce::Slider::LinearHorizontal);
+    strength.setTextBoxStyle (juce::Slider::TextBoxRight, false, 50, 20);
+    strength.setRange (0.001, 1.0, 0.001);
+    strength.setSkewFactorFromMidPoint (0.05);
+    strength.setValue (0.1);
+    strength.setTooltip ("Push / pull strength. Pull at 0.3 is about as loud as a full-velocity note; push is gentler");
+    addAndMakeVisible (strength);
+
+    strengthLabel.setText ("Push / pull strength", juce::dontSendNotification);
+    strengthLabel.setFont (juce::FontOptions (13.0f));
+    addAndMakeVisible (strengthLabel);
+
+    touchMode.setSelectedItemIndex (0, juce::sendNotificationSync);   // after strength exists: onChange sets its enablement
 
     resetButton.onClick = [this] { slinkProcessor.requestReset(); };
     addAndMakeVisible (resetButton);
@@ -81,12 +113,18 @@ void SlinkEditor::resized()
 
     // Mesh view on the left (square as space allows), parameters on the right.
     auto left = r.removeFromLeft (std::max (r.getWidth() - 420, r.getWidth() / 2));
-    auto grabRow = left.removeFromBottom (28).reduced (8, 3);
+    auto touchRow = left.removeFromBottom (28).reduced (8, 3);
+    auto strengthRow = left.removeFromBottom (28).reduced (8, 3);
     auto viewRow = left.removeFromBottom (28).reduced (8, 3);
-    resetButton.setBounds (grabRow.removeFromRight (100));
-    grabRow.removeFromRight (8);
-    grabSizeLabel.setBounds (grabRow.removeFromLeft (120));
-    grabSize.setBounds (grabRow);
+    resetButton.setBounds (touchRow.removeFromRight (100));
+    touchRow.removeFromRight (8);
+    touchMode.setBounds (touchRow.removeFromLeft (90));
+    touchRow.removeFromLeft (8);
+    touchSizeLabel.setBounds (touchRow.removeFromLeft (34));
+    touchSize.setBounds (touchRow);
+    strengthRow.removeFromRight (108);
+    strengthLabel.setBounds (strengthRow.removeFromLeft (120));
+    strength.setBounds (strengthRow);
     viewRow.removeFromRight (108);
     exaggerationLabel.setBounds (viewRow.removeFromLeft (120));
     exaggeration.setBounds (viewRow);

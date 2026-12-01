@@ -362,6 +362,63 @@ void grabDragRelease (slink::Integrator integrator, double physicsRate)
     CHECK (s.moveMask[centre] == 1.0f);
 }
 
+// Touch: a push field moves nearby lumps away from its centre, a pull field
+// towards it; both leave the mesh ringing when released, and reset() clears them.
+void forceFieldPushesAndPulls (slink::Integrator integrator, double physicsRate)
+{
+    for (float accel : { 0.1f, -0.1f })
+    {
+        slink::Voice v (slink::makeSpiderCross());
+        v.prepare (48000.0, physicsRate);
+        auto p = v.getParams();
+        p.integrator = integrator;
+        v.setParams (p);
+
+        const auto& t = v.getTopology();
+        const auto& s = v.getState();
+        const float cx = 0.767f, cy = 0.5f, r = 0.08f;   // on the scan ring
+
+        // Mean radial displacement of the free lumps inside the field.
+        auto radial = [&]
+        {
+            double sum = 0.0;
+            int count = 0;
+            for (std::uint32_t i = 0; i < t.numLumps; ++i)
+            {
+                const float rx = t.restX[i] - cx, ry = t.restY[i] - cy;
+                const float d = std::hypot (rx, ry);
+                if (d < 0.02f || d > r || t.defaultConstraints[i] != slink::Constraint::free)
+                    continue;
+                sum += ((s.x[i] - t.restX[i]) * rx + (s.y[i] - t.restY[i]) * ry) / d;
+                ++count;
+            }
+            return count > 0 ? sum / count : 0.0;
+        };
+
+        v.setForceField (cx, cy, r, accel);
+        CHECK (v.hasForceField());
+        std::vector<float> out (480);
+        for (int b = 0; b < 30; ++b)
+            v.render (out.data(), (int) out.size());
+        CHECK (accel > 0 ? radial() > 1.0e-4 : radial() < -1.0e-4);
+
+        v.clearForceField();
+        float peak = 0.0f;
+        for (int b = 0; b < 50; ++b)
+        {
+            v.render (out.data(), (int) out.size());
+            for (auto x : out)
+                peak = std::max (peak, std::abs (x));
+        }
+        CHECK (allFinite (s.x) && allFinite (s.y));
+        CHECK (peak > 1.0e-4f);
+
+        v.setForceField (cx, cy, r, accel);
+        v.reset();
+        CHECK (! v.hasForceField());
+    }
+}
+
 void timeScaledMatchesLegacyAtReferenceRate()
 {
     auto run = [] (slink::Integrator integrator)
@@ -471,6 +528,9 @@ int main()
         { "grab, drag, release (time-scaled, 1 kHz)",  [] { grabDragRelease (slink::Integrator::timeScaled, 1000.0); } },
         { "grab, drag, release (time-scaled, 48 kHz)", [] { grabDragRelease (slink::Integrator::timeScaled, 48000.0); } },
         { "grab, drag, release (legacy, 60 Hz)",       [] { grabDragRelease (slink::Integrator::legacy, 60.0); } },
+        { "force field (time-scaled, 1 kHz)",          [] { forceFieldPushesAndPulls (slink::Integrator::timeScaled, 1000.0); } },
+        { "force field (time-scaled, 48 kHz)",         [] { forceFieldPushesAndPulls (slink::Integrator::timeScaled, 48000.0); } },
+        { "force field (legacy, 60 Hz)",               [] { forceFieldPushesAndPulls (slink::Integrator::legacy, 60.0); } },
         { "time-scaled == legacy at reference rate",   timeScaledMatchesLegacyAtReferenceRate },
         { "deterministic",                             deterministic },
         { "coincident lumps stay finite",              coincidentLumpsStayFinite },

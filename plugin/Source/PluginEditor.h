@@ -8,8 +8,9 @@
 namespace slink::plugin
 {
 
-/** Bare-bones listening editor: the mesh view (drag it to grab the mesh; with
-    display-only exaggeration and grab-size controls), JUCE's generic parameter editor, a status line (physics rate in use,
+/** Bare-bones listening editor: the mesh view (touch it with the mouse: grab,
+    push or pull; touch and view controls are display-only, not parameters),
+    JUCE's generic parameter editor, a status line (physics rate in use,
     and whether the stability guard is limiting the spring) and an on-screen keyboard. */
 class SlinkEditor final : public juce::AudioProcessorEditor,
                           private juce::Timer
@@ -28,8 +29,11 @@ private:
     MeshView meshView;
     juce::Slider exaggeration;
     juce::Label exaggerationLabel;
-    juce::Slider grabSize;
-    juce::Label grabSizeLabel;
+    juce::ComboBox touchMode;
+    juce::Slider touchSize;
+    juce::Label touchSizeLabel;
+    juce::Slider strength;
+    juce::Label strengthLabel;
     juce::TextButton resetButton { "Reset mesh" };
     juce::GenericAudioProcessorEditor generic;
     juce::Label status;

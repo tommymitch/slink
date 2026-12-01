@@ -67,6 +67,14 @@ public:
 
     bool isGrabbing() const noexcept { return numGrabbed > 0; }
 
+    /** Touch: a radial force field centred on (x, y) in mesh coordinates, acting
+        on free lumps within `radius` with a raised-cosine falloff. `acceleration`
+        is per unit mass in reference units (like gravity): > 0 pushes lumps out,
+        < 0 pulls them in. Stays on, and can be moved, until clearForceField(). */
+    void setForceField (float x, float y, float radius, float acceleration) noexcept;
+    void clearForceField() noexcept { fieldActive = false; }
+    bool hasForceField() const noexcept { return fieldActive; }
+
     /** Renders mono audio. */
     void render (float* output, int numSamples) noexcept;
 
@@ -115,6 +123,10 @@ private:
     float grabPrevX = 0, grabPrevY = 0;         // offset at the previous step (release velocity)
     float grabSmoothing = 1.0f;                 // per-step one-pole coefficient
     void applyGrab() noexcept;
+
+    bool fieldActive = false;
+    float fieldX = 0, fieldY = 0, fieldRadius = 0.05f, fieldAccel = 0;
+    void applyForceField() noexcept;
 
     Params params;
     StepParams stepParams {};

@@ -25,7 +25,7 @@ MeshView::MeshView (const Topology& t, MeshSnapshot& s)
 
 MeshView::~MeshView()
 {
-    endGrab();   // never leave the mesh held if the editor closes mid-drag
+    endTouch();   // never leave the mesh held if the editor closes mid-drag
 }
 
 void MeshView::updateTransform()
@@ -42,6 +42,18 @@ juce::Point<float> MeshView::toScreen (float x, float y) const noexcept
     return { offsetX + scale * x, offsetY - scale * y };   // y up
 }
 
+juce::Point<float> MeshView::toMesh (juce::Point<float> screen) const noexcept
+{
+    return { (screen.x - offsetX) / scale, (offsetY - screen.y) / scale };
+}
+
+void MeshView::setTouchMode (TouchMode mode)
+{
+    endTouch();
+    touchMode = mode;
+    repaint();
+}
+
 juce::Point<float> MeshView::displayed (std::uint32_t i) const noexcept
 {
     const auto& rx = topology.restX;
@@ -56,7 +68,7 @@ juce::Point<float> MeshView::displayed (std::uint32_t i) const noexcept
 
 std::optional<std::uint32_t> MeshView::nearestLump (juce::Point<float> screen) const noexcept
 {
-    const float reach = std::max (16.0f, grabRadius * scale);
+    const float reach = std::max (16.0f, touchRadius * scale);
     float best = reach * reach;
     std::optional<std::uint32_t> found;
 
@@ -105,22 +117,49 @@ void MeshView::paint (juce::Graphics& g)
             g.fillEllipse (p.x - 1.5f, p.y - 1.5f, 3.0f, 3.0f);
         }
 
-    // Grab patch: under the mouse while dragging, or where a click would grab.
-    const float r = std::max (grabRadius * scale, 4.0f);
+    // Touch ring. Grab: on the lump a click would grab (or is holding).
+    // Push / pull: at the mouse, with arrows showing the direction.
+    const float r = std::max (touchRadius * scale, 4.0f);
+    const bool active = grabbedLump.has_value() || fieldOn;
     std::optional<juce::Point<float>> ring;
-    if (grabbedLump)
-        ring = displayed (*grabbedLump);
-    else if (hover)
-        if (const auto lump = nearestLump (*hover))
-            ring = displayed (*lump);
+    if (touchMode == TouchMode::grab)
+    {
+        if (grabbedLump)
+            ring = displayed (*grabbedLump);
+        else if (hover)
+            if (const auto lump = nearestLump (*hover))
+                ring = displayed (*lump);
+    }
+    else
+    {
+        ring = hover;
+    }
 
     if (ring)
     {
-        const auto colour = juce::Colour (0xff7fd1ff);
-        g.setColour (colour.withAlpha (grabbedLump ? 0.25f : 0.1f));
+        const auto colour = touchMode == TouchMode::grab ? juce::Colour (0xff7fd1ff)
+                          : touchMode == TouchMode::push ? juce::Colour (0xff8ee07a)
+                                                         : juce::Colour (0xffc58bff);
+        g.setColour (colour.withAlpha (active ? 0.25f : 0.1f));
         g.fillEllipse (ring->x - r, ring->y - r, 2 * r, 2 * r);
-        g.setColour (colour.withAlpha (grabbedLump ? 0.9f : 0.5f));
+        g.setColour (colour.withAlpha (active ? 0.9f : 0.5f));
         g.drawEllipse (ring->x - r, ring->y - r, 2 * r, 2 * r, 1.2f);
+
+        if (touchMode != TouchMode::grab && r > 14.0f)
+        {
+            // Four small arrows: outward for push, inward for pull.
+            const bool out = touchMode == TouchMode::push;
+            for (int k = 0; k < 4; ++k)
+            {
+                const float angle = juce::MathConstants<float>::halfPi * (float) k;
+                const juce::Point<float> dir { std::cos (angle), std::sin (angle) };
+                const auto from = *ring + dir * (r * (out ? 0.45f : 0.85f));
+                const auto to   = *ring + dir * (r * (out ? 0.85f : 0.45f));
+                juce::Path arrow;
+                arrow.addArrow ({ from, to }, 1.2f, 6.0f, 5.0f);
+                g.fillPath (arrow);
+            }
+        }
     }
 }
 
@@ -138,14 +177,26 @@ void MeshView::mouseExit (const juce::MouseEvent&)
 
 void MeshView::mouseDown (const juce::MouseEvent& e)
 {
-    endGrab();
+    endTouch();
+    hover = e.position;
+
+    if (touchMode != TouchMode::grab)
+    {
+        fieldOn = true;
+        const auto p = toMesh (e.position);
+        if (onField)
+            onField (p.x, p.y);
+        repaint();
+        return;
+    }
+
     grabbedLump = nearestLump (e.position);
     if (! grabbedLump)
         return;
 
     grabMouseStart = e.position;
     if (onGrab)
-        onGrab (*grabbedLump, grabRadius);
+        onGrab (*grabbedLump, touchRadius);
     setMouseCursor (juce::MouseCursor::DraggingHandCursor);
     repaint();
 }
@@ -153,6 +204,17 @@ void MeshView::mouseDown (const juce::MouseEvent& e)
 void MeshView::mouseDrag (const juce::MouseEvent& e)
 {
     hover = e.position;
+
+    if (fieldOn)
+    {
+        // The field is placed where the mouse is in the (unexaggerated) mesh frame.
+        const auto p = toMesh (e.position);
+        if (onField)
+            onField (p.x, p.y);
+        repaint();
+        return;
+    }
+
     if (! grabbedLump)
         return;
 
@@ -164,15 +226,16 @@ void MeshView::mouseDrag (const juce::MouseEvent& e)
 
 void MeshView::mouseUp (const juce::MouseEvent&)
 {
-    endGrab();
+    endTouch();
 }
 
-void MeshView::endGrab()
+void MeshView::endTouch()
 {
-    if (! grabbedLump)
+    if (! grabbedLump && ! fieldOn)
         return;
 
     grabbedLump.reset();
+    fieldOn = false;
     if (onRelease)
         onRelease();
     setMouseCursor (juce::MouseCursor::NormalCursor);

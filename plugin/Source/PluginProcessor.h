@@ -71,6 +71,11 @@ public:
         if (! commands.isBusy())   // only the latest drag matters: keep room for grab/release
             commands.push ({ Command::Type::drag, 0, dx, dy });
     }
+    void forceField (float x, float y, float radius, float acceleration) noexcept
+    {
+        if (! commands.isBusy())   // as drag: a newer one replaces it
+            commands.push ({ Command::Type::field, 0, x, y, radius, acceleration });
+    }
     void release() noexcept { commands.push ({ Command::Type::release }); }
 
 private:
