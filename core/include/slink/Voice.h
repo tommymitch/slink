@@ -75,7 +75,8 @@ public:
     void clearForceField() noexcept { fieldActive = false; }
     bool hasForceField() const noexcept { return fieldActive; }
 
-    /** Renders mono audio. */
+    /** Renders mono audio. If the mesh or the output filter has gone non-finite
+        by the end, outputs silence instead and puts the mesh back at rest. */
     void render (float* output, int numSamples) noexcept;
 
     float velocitySensitivity = 0.5f;   // as the reference model's "Velocity" default
@@ -110,6 +111,8 @@ private:
     ScanReader scan;
     HighPass highPass;
     Random random;
+
+    bool isFinite() const noexcept;
 
     bool freeEdges = false;
     void applyFreeEdges() noexcept;

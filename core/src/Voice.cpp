@@ -309,6 +309,22 @@ void Voice::render (float* output, int numSamples) noexcept
         if (phase >= 1.0)
             phase -= 1.0;
     }
+
+    // A NaN never leaves the mesh or the filter by itself: start again from rest.
+    if (! isFinite())
+    {
+        reset();
+        std::fill (output, output + std::max (numSamples, 0), 0.0f);
+    }
+}
+
+bool Voice::isFinite() const noexcept
+{
+    // x * 0 is 0 for any finite x, and NaN for infinities and NaNs.
+    Vec2 sum {};
+    for (std::uint32_t i = 0; i < topology.numLumps; ++i)
+        sum += 0.0f * state.disp[i] + 0.0f * state.vel[i];
+    return sum.x + sum.y == 0.0f && std::isfinite (highPass.y1) && std::isfinite (highPass.y2);
 }
 
 void Voice::HighPass::setup (double sr, double cutoffHz) noexcept

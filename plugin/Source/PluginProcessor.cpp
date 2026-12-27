@@ -42,11 +42,7 @@ void SlinkProcessor::applyParameters (bool force) noexcept
     }
 
     const auto p = params.coreParams();
-    using juce::exactlyEqual;
-    if (force || ! exactlyEqual (p.springConstant, lastParams.springConstant) || ! exactlyEqual (p.mass, lastParams.mass)
-              || ! exactlyEqual (p.friction, lastParams.friction) || ! exactlyEqual (p.smoothing, lastParams.smoothing)
-              || ! exactlyEqual (p.homing, lastParams.homing) || ! exactlyEqual (p.gravityY, lastParams.gravityY)
-              || p.springsOn != lastParams.springsOn || p.integrator != lastParams.integrator)
+    if (force || p != lastParams)
     {
         voice.setParams (p);
         lastParams = p;
@@ -103,7 +99,7 @@ void SlinkProcessor::handleMidi (const juce::MidiMessage& m) noexcept
     {
         numHeld = 0;
     }
-    else if (m.isAllSoundOff() || m.isResetAllControllers())
+    else if (m.isAllSoundOff())
     {
         numHeld = 0;
         voice.reset();

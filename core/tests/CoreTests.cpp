@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <vector>
 
 namespace
@@ -326,6 +327,31 @@ void freedEdgesCollapse()
         v.render (out.data(), 480);
     CHECK (allFinite (s.disp));
     CHECK (radius (rim) < 0.5f * rimAtRest);
+}
+
+// A NaN or infinity in the mesh gives one silent block, then the voice plays on.
+void recoversFromNonFinite()
+{
+    for (const float bad : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+        for (const bool inVelocity : { false, true })
+        {
+            slink::Voice v (slink::makeSpiderCross());
+            v.prepare (48000.0, 1000.0);
+            std::vector<float> out (480);
+            v.noteOn (60, 1.0f);
+            v.render (out.data(), 480);
+
+            auto& s = v.getState();
+            (inVelocity ? s.vel : s.disp)[300].x = bad;
+            v.render (out.data(), 480);
+            CHECK (std::all_of (out.begin(), out.end(), [] (float x) { return x == 0.0f; }));
+            CHECK (std::all_of (s.disp.begin(), s.disp.end(), [] (slink::Vec2 d) { return d == slink::Vec2 {}; }));
+
+            v.noteOn (60, 1.0f);
+            v.render (out.data(), 480);
+            CHECK (allFinite (out) && allFinite (s.disp) && allFinite (s.vel));
+            CHECK (std::any_of (out.begin(), out.end(), [] (float x) { return std::abs (x) > 1.0e-3f; }));
+        }
 }
 
 // Touch: a grabbed patch follows the drag, pulls its neighbours through the
@@ -751,6 +777,7 @@ int main()
         { "excitations and scan modes",                excitationsAndScanModes },
         { "free edges round trip",                     freeEdgesRoundTrip },
         { "freed edges collapse with no note",         freedEdgesCollapse },
+        { "recovers from NaN and infinity",            recoversFromNonFinite },
         { "grab, drag, release (time-scaled, 1 kHz)",  [] { grabDragRelease (slink::Integrator::timeScaled, 1000.0); } },
         { "grab, drag, release (time-scaled, 48 kHz)", [] { grabDragRelease (slink::Integrator::timeScaled, 48000.0); } },
         { "grab, drag, release (legacy, 60 Hz)",       [] { grabDragRelease (slink::Integrator::legacy, 60.0); } },

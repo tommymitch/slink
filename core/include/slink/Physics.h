@@ -45,6 +45,16 @@ struct Params
     Integrator integrator = Integrator::legacy;
     bool  stabilityGuard = true;      // clamp k to maxStableSpringConstant() (off only for experiments)
     float minCompression = 0.0f;      // >0: springs stop stiffening when crushed below this fraction of rest length (0 = off)
+
+    // Exact on purpose: any change at all must be noticed.
+#if defined (__clang__) || defined (__GNUC__)
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wfloat-equal"
+#endif
+    bool operator== (const Params&) const = default;
+#if defined (__clang__) || defined (__GNUC__)
+ #pragma GCC diagnostic pop
+#endif
 };
 
 /** Params resolved for a particular physics rate: the per-step coefficients
