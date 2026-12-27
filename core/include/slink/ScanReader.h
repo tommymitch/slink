@@ -46,6 +46,7 @@ public:
 private:
     std::vector<float> oldTable, newTable;
     std::vector<float> restLength;   // rest distance from each path lump to the next
+    std::vector<Vec2> restDelta;     // rest offset from each path lump to the next
     ScanMode mode = ScanMode::displacement;
     float crossfade = 0.0f;
     float crossfadeIncrement = 1.0f;

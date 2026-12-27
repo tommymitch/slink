@@ -116,7 +116,8 @@ private:
 
     // Touch grab: sized for every lump at construction, so grabbing never allocates.
     std::vector<std::uint32_t> grabLump;
-    std::vector<float> grabWeight, grabStartX, grabStartY;
+    std::vector<float> grabWeight;
+    std::vector<Vec2> grabStart;                // displacement when grabbed
     std::uint32_t numGrabbed = 0;
     float grabTargetX = 0, grabTargetY = 0;     // requested offset
     float grabOffsetX = 0, grabOffsetY = 0;     // smoothed offset, applied per step

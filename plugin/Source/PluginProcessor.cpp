@@ -160,9 +160,8 @@ void SlinkProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     for (int ch = 1; ch < buffer.getNumChannels(); ++ch)
         buffer.copyFrom (ch, 0, buffer, 0, 0, numSamples);
 
-    // Latest positions for the mesh view (~6 KB copy per block).
-    const auto& meshState = voice.getState();
-    snapshot.publish (meshState.x.data(), meshState.y.data());
+    // Latest displacements for the mesh view (~6 KB copy per block).
+    snapshot.publish (voice.getState().disp.data());
 }
 
 juce::AudioProcessorEditor* SlinkProcessor::createEditor()

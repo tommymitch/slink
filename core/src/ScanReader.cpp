@@ -22,10 +22,12 @@ void ScanReader::prepare (const Topology& topology)
 
     const auto& path = topology.scanPath;
     restLength.assign (n, 0.0f);
+    restDelta.assign (n, {});
     for (std::size_t i = 0; i < path.size(); ++i)
     {
         const auto a = path[i], b = path[(i + 1) % path.size()];
-        restLength[i] = std::hypot (topology.restX[b] - topology.restX[a], topology.restY[b] - topology.restY[a]);
+        restDelta[i] = topology.rest[b] - topology.rest[a];
+        restLength[i] = std::hypot (restDelta[i].x, restDelta[i].y);
     }
 
     reset();
@@ -52,8 +54,8 @@ void ScanReader::capture (const Topology& topology, const State& s) noexcept
             for (std::size_t i = 0; i < n; ++i)
             {
                 const auto l = path[i];
-                const float dx = s.x[l] - s.homeX[l], dy = s.y[l] - s.homeY[l];
-                newTable[i] = std::sqrt (dx * dx + dy * dy) * (1.0f / 1.5f);   // scaling as in the reference model
+                const Vec2 d = s.disp[l] - s.homeDisp[l];
+                newTable[i] = std::sqrt (dot (d, d)) * (1.0f / 1.5f);   // scaling as in the reference model
             }
             break;
 
@@ -61,7 +63,7 @@ void ScanReader::capture (const Topology& topology, const State& s) noexcept
             for (std::size_t i = 0; i < n; ++i)
             {
                 const auto l = path[i];
-                newTable[i] = std::sqrt (s.vx[l] * s.vx[l] + s.vy[l] * s.vy[l]) * speedScale;
+                newTable[i] = std::sqrt (dot (s.vel[l], s.vel[l])) * speedScale;
             }
             break;
 
@@ -69,7 +71,8 @@ void ScanReader::capture (const Topology& topology, const State& s) noexcept
             for (std::size_t i = 0; i < n; ++i)
             {
                 const auto a = path[i], b = path[i + 1 < n ? i + 1 : 0];
-                const float len = std::hypot (s.x[b] - s.x[a], s.y[b] - s.y[a]);
+                const Vec2 d = restDelta[i] + (s.disp[b] - s.disp[a]);
+                const float len = std::sqrt (dot (d, d));
                 newTable[i] = std::abs (len - restLength[i]) * springForceScale;
             }
             break;
@@ -78,7 +81,7 @@ void ScanReader::capture (const Topology& topology, const State& s) noexcept
             for (std::size_t i = 0; i < n; ++i)
             {
                 const auto l = path[i];
-                newTable[i] = (s.y[l] - s.homeY[l]) * yPositionScale;
+                newTable[i] = (s.disp[l].y - s.homeDisp[l].y) * yPositionScale;
             }
             break;
     }

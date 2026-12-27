@@ -4,6 +4,7 @@
 #include "slink/Physics.h"
 #include "slink/Voice.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -26,6 +27,16 @@ bool allFinite (const std::vector<float>& v)
             return false;
     return true;
 }
+
+bool allFinite (const std::vector<slink::Vec2>& v)
+{
+    for (auto f : v)
+        if (! std::isfinite (f.x) || ! std::isfinite (f.y))
+            return false;
+    return true;
+}
+
+float length (slink::Vec2 v) { return std::hypot (v.x, v.y); }
 
 void spiderCrossLayout()
 {
@@ -67,11 +78,11 @@ void settledShapeIsInBalance()
     float maxForce = 0.0f;
     for (std::uint32_t i = 0; i < t.numLumps; ++i)
         if (t.defaultConstraints[i] == slink::Constraint::free)
-            maxForce = std::max ({ maxForce, std::abs (s.fx[i]), std::abs (s.fy[i]) });
+            maxForce = std::max ({ maxForce, std::abs (s.force[i].x), std::abs (s.force[i].y) });
     CHECK (maxForce < 1.0e-5f);
 
     // The free rings settle ~20% inwards, evenly.
-    const auto r = std::hypot (t.restX[375] - 0.5f, t.restY[375] - 0.5f);
+    const auto r = std::hypot (t.rest[375].x - 0.5f, t.rest[375].y - 0.5f);
     CHECK (std::abs (r - 0.21465f) < 1.0e-4f);
 }
 
@@ -95,7 +106,7 @@ void startsAtStandstill()
         const auto& t = v.getTopology();
         const auto& s = v.getState();
         for (std::uint32_t i = 0; i < t.numLumps; ++i)
-            drift = std::max (drift, std::hypot (s.x[i] - t.restX[i], s.y[i] - t.restY[i]));
+            drift = std::max (drift, length (s.disp[i]));
 
         if (shape == slink::RestShape::settled)
         {
@@ -127,8 +138,7 @@ void pinnedLumpsStayPut()
     for (std::uint32_t i = 0; i < t.numLumps; ++i)
         if (t.defaultConstraints[i] == slink::Constraint::fixXY)
         {
-            CHECK (s.x[i] == t.restX[i]);
-            CHECK (s.y[i] == t.restY[i]);
+            CHECK (s.disp[i] == slink::Vec2 {});
         }
 }
 
@@ -155,7 +165,7 @@ void stableAtAudioRate (slink::Integrator integrator)
 
     const auto& s = v.getState();
     CHECK (finite);
-    CHECK (allFinite (s.x) && allFinite (s.y) && allFinite (s.vx) && allFinite (s.vy));
+    CHECK (allFinite (s.disp) && allFinite (s.vel));
     CHECK (peak > 1.0e-4f);   // it actually made a sound
     CHECK (peak <= 1.0f);
 }
@@ -181,8 +191,8 @@ void stabilityGuardHolds (slink::Integrator integrator, double physicsRate)
     {
         const auto& s = v.getState();
         double e = 0;
-        for (size_t i = 0; i < s.x.size(); ++i)
-            e += (double) s.vx[i] * s.vx[i] + (double) s.vy[i] * s.vy[i];
+        for (auto vel : s.vel)
+            e += (double) vel.x * vel.x + (double) vel.y * vel.y;
         return std::isfinite (e) ? e : 1e30;
     };
 
@@ -224,8 +234,8 @@ void homingComesToRest()
 
     float maxSpeed = 0.0f;
     const auto& s = v.getState();
-    for (size_t i = 0; i < s.x.size(); ++i)
-        maxSpeed = std::max (maxSpeed, std::hypot (s.vx[i], s.vy[i]));
+    for (auto vel : s.vel)
+        maxSpeed = std::max (maxSpeed, length (vel));
     CHECK (maxSpeed < 1.0e-5f);
 }
 
@@ -271,7 +281,7 @@ void freeEdgesRoundTrip()
     float moved = 0.0f;
     for (std::uint32_t i = 0; i < t.numLumps; ++i)
         if (t.defaultConstraints[i] != slink::Constraint::free)
-            moved = std::max (moved, std::hypot (s.x[i] - t.restX[i], s.y[i] - t.restY[i]));
+            moved = std::max (moved, length (s.disp[i]));
     CHECK (moved > 1.0e-3f);   // the edges really were free
 
     v.setFreeEdges (false);
@@ -280,8 +290,7 @@ void freeEdgesRoundTrip()
     for (std::uint32_t i = 0; i < t.numLumps; ++i)
         if (t.defaultConstraints[i] == slink::Constraint::fixXY)
         {
-            CHECK (s.x[i] == t.restX[i]);
-            CHECK (s.y[i] == t.restY[i]);
+            CHECK (s.disp[i] == slink::Vec2 {});
         }
 
     // reset() keeps the free-edges setting.
@@ -289,6 +298,34 @@ void freeEdgesRoundTrip()
     v.reset();
     CHECK (v.getFreeEdges());
     CHECK (s.moveMask[0] == 1.0f);
+}
+
+// Freed edges are pulled in by the zero-length springs the pins held against,
+// with no note played: the settled rest shape balances only its free lumps.
+void freedEdgesCollapse()
+{
+    slink::Voice v (slink::makeSpiderCross());
+    v.prepare (48000.0, 1000.0);
+    const auto& t = v.getTopology();
+    const auto& s = v.getState();
+    const auto radius = [&] (std::uint32_t i)
+    {
+        const auto p = slink::position (t, s, i);
+        return std::hypot (p.x - 0.5f, p.y - 0.5f);
+    };
+    const std::uint32_t rim = t.numLumps - 1;
+    const float rimAtRest = radius (rim);
+
+    std::vector<float> out (480);
+    for (int b = 0; b < 100; ++b)   // pinned: nothing moves
+        v.render (out.data(), 480);
+    CHECK (radius (rim) == rimAtRest);
+
+    v.setFreeEdges (true);
+    for (int b = 0; b < 500; ++b)   // 5 s, no notes
+        v.render (out.data(), 480);
+    CHECK (allFinite (s.disp));
+    CHECK (radius (rim) < 0.5f * rimAtRest);
 }
 
 // Touch: a grabbed patch follows the drag, pulls its neighbours through the
@@ -304,7 +341,7 @@ void grabDragRelease (slink::Integrator integrator, double physicsRate)
     const auto& t = v.getTopology();
     const auto& s = v.getState();
     const std::uint32_t centre = 360;   // on the scan ring
-    const float x0 = s.x[centre], y0 = s.y[centre];
+    const slink::Vec2 start = slink::position (t, s, centre);
 
     std::vector<float> out (480);
     auto run = [&] (int blocks, float* peak = nullptr)
@@ -323,19 +360,19 @@ void grabDragRelease (slink::Integrator integrator, double physicsRate)
     v.dragTo (0.02f, 0.03f);
     run (20);   // 0.2 s: the 5 ms drag smoothing has converged
 
-    CHECK (std::abs (s.x[centre] - (x0 + 0.02f)) < 1.0e-5f);
-    CHECK (std::abs (s.y[centre] - (y0 + 0.03f)) < 1.0e-5f);
+    CHECK (std::abs (slink::position (t, s, centre).x - (start.x + 0.02f)) < 1.0e-5f);
+    CHECK (std::abs (slink::position (t, s, centre).y - (start.y + 0.03f)) < 1.0e-5f);
     CHECK (s.moveMask[centre] == 0.0f);
-    CHECK (std::hypot (s.x[362] - t.restX[362], s.y[362] - t.restY[362]) > 1.0e-4f);   // just outside the patch
+    CHECK (length (s.disp[362]) > 1.0e-4f);   // just outside the patch
 
     v.release();
     CHECK (! v.isGrabbing());
     CHECK (s.moveMask[centre] == 1.0f && s.filterMask[centre] == 1.0f);
-    CHECK (s.homeX[centre] == t.restX[centre] && s.homeY[centre] == t.restY[centre]);
+    CHECK (s.homeDisp[centre] == slink::Vec2 {});
 
     float peak = 0.0f;
     run (50, &peak);
-    CHECK (allFinite (out) && allFinite (s.x) && allFinite (s.y));
+    CHECK (allFinite (out) && allFinite (s.disp));
     CHECK (peak > 1.0e-3f);   // released stretch = pluck
 
     // A pinned lump can't be grabbed (its neighbours within a tiny radius neither).
@@ -351,9 +388,12 @@ void grabDragRelease (slink::Integrator integrator, double physicsRate)
     }
     v.release();
     run (100);
-    CHECK (allFinite (s.x) && allFinite (s.y));
+    CHECK (allFinite (s.disp));
     for (std::uint32_t i = 0; i < t.numLumps; ++i)
-        CHECK (s.x[i] >= 0.0f && s.x[i] <= 1.0f && s.y[i] >= 0.0f && s.y[i] <= 1.0f);
+    {
+        const auto pos = slink::position (t, s, i);
+        CHECK (pos.x >= 0.0f && pos.x <= 1.0f && pos.y >= 0.0f && pos.y <= 1.0f);
+    }
 
     // reset() drops a grab in progress.
     v.grab (centre, 0.05f);
@@ -385,11 +425,11 @@ void forceFieldPushesAndPulls (slink::Integrator integrator, double physicsRate)
             int count = 0;
             for (std::uint32_t i = 0; i < t.numLumps; ++i)
             {
-                const float rx = t.restX[i] - cx, ry = t.restY[i] - cy;
+                const float rx = t.rest[i].x - cx, ry = t.rest[i].y - cy;
                 const float d = std::hypot (rx, ry);
                 if (d < 0.02f || d > r || t.defaultConstraints[i] != slink::Constraint::free)
                     continue;
-                sum += ((s.x[i] - t.restX[i]) * rx + (s.y[i] - t.restY[i]) * ry) / d;
+                sum += (s.disp[i].x * rx + s.disp[i].y * ry) / d;
                 ++count;
             }
             return count > 0 ? sum / count : 0.0;
@@ -410,7 +450,7 @@ void forceFieldPushesAndPulls (slink::Integrator integrator, double physicsRate)
             for (auto x : out)
                 peak = std::max (peak, std::abs (x));
         }
-        CHECK (allFinite (s.x) && allFinite (s.y));
+        CHECK (allFinite (s.disp));
         CHECK (peak > 1.0e-4f);
 
         v.setForceField (cx, cy, r, accel);
@@ -476,14 +516,14 @@ void coincidentLumpsStayFinite()
     slink::releaseAllConstraints (s);
 
     // Put every lump in the same place: every spring has zero length.
-    std::fill (s.x.begin(), s.x.end(), 0.5f);
-    std::fill (s.y.begin(), s.y.end(), 0.5f);
+    for (std::uint32_t i = 0; i < t.numLumps; ++i)
+        s.disp[i] = slink::Vec2 { 0.5f, 0.5f } - t.rest[i];
 
     const auto p = slink::resolve (slink::Params {}, 60.0);
     for (int i = 0; i < 100; ++i)
         slink::step (t, s, p);
 
-    CHECK (allFinite (s.x) && allFinite (s.y) && allFinite (s.vx) && allFinite (s.vy));
+    CHECK (allFinite (s.disp) && allFinite (s.vel));
 }
 
 void driftModeHasNoSpringForce()
@@ -502,9 +542,194 @@ void driftModeHasNoSpringForce()
 
     for (std::uint32_t i = 0; i < t.numLumps; ++i)
     {
-        CHECK (s.x[i] == t.restX[i]);
-        CHECK (s.y[i] == t.restY[i]);
+        CHECK (s.disp[i] == slink::Vec2 {});
     }
+}
+
+// A straightforward double-precision version of step() on absolute positions,
+// with springs scattered one at a time (the stage 1 algorithm).
+struct ReferenceMesh
+{
+    std::vector<double> x, y, vx, vy, hx, hy;
+
+    ReferenceMesh (const slink::Topology& t, const slink::State& s)
+    {
+        for (std::uint32_t i = 0; i < t.numLumps; ++i)
+        {
+            const auto p = slink::position (t, s, i);
+            x.push_back (p.x);  y.push_back (p.y);
+            vx.push_back (s.vel[i].x);  vy.push_back (s.vel[i].y);
+            hx.push_back ((double) t.rest[i].x + s.homeDisp[i].x);
+            hy.push_back ((double) t.rest[i].y + s.homeDisp[i].y);
+        }
+    }
+
+    void step (const slink::Topology& t, const slink::State& s, const slink::StepParams& p)
+    {
+        const auto n = t.numLumps;
+        std::vector<double> fx (n, 0.0), fy (n, 0.0);
+        for (std::size_t i = 0; i < t.linA.size(); ++i)
+        {
+            const auto a = t.linA[i], b = t.linB[i];
+            fx[a] += x[b] - x[a];  fy[a] += y[b] - y[a];
+            fx[b] -= x[b] - x[a];  fy[b] -= y[b] - y[a];
+        }
+        for (std::size_t i = 0; i < t.nlA.size(); ++i)
+        {
+            const auto a = t.nlA[i], b = t.nlB[i];
+            const double dx = x[b] - x[a], dy = y[b] - y[a];
+            const double ff = t.nlRest[i] / std::max (std::hypot (dx, dy), 1.0e-12) - 1.0;
+            fx[b] += ff * dx;  fy[b] += ff * dy;
+            fx[a] -= ff * dx;  fy[a] -= ff * dy;
+        }
+        for (std::uint32_t i = 0; i < n; ++i)
+        {
+            const double free = s.filterMask[i];
+            const double ax = (fx[i] * p.accelScale + p.gravAccelX + p.homingK * free * (hx[i] - x[i]) - p.homingC * free * vx[i]) * s.accelMask[i].x;
+            const double ay = (fy[i] * p.accelScale + p.gravAccelY + p.homingK * free * (hy[i] - y[i]) - p.homingC * free * vy[i]) * s.accelMask[i].y;
+            const double m = s.moveMask[i];
+            const double nvx = p.damp * vx[i] + p.accelDt * ax, nvy = p.damp * vy[i] + p.accelDt * ay;
+            x[i] += m * p.velDt * nvx;  vx[i] += m * (nvx - vx[i]);
+            y[i] += m * p.velDt * nvy;  vy[i] += m * (nvy - vy[i]);
+        }
+        std::vector<double> avgX (n, 0.0), avgY (n, 0.0);
+        for (std::uint32_t i = 0; i < n; ++i)
+        {
+            for (auto j = t.nbrStart[i]; j < t.nbrStart[i + 1]; ++j)
+            {
+                avgX[i] += x[t.nbrIndex[j]];
+                avgY[i] += y[t.nbrIndex[j]];
+            }
+            avgX[i] *= t.nbrInvCount[i];
+            avgY[i] *= t.nbrInvCount[i];
+        }
+        for (std::uint32_t i = 0; i < n; ++i)
+        {
+            if (t.nbrInvCount[i] == 0.0f)
+                continue;
+            // smoothBias in absolute terms: pull towards avg + bias - (avgRest - rest)
+            double rax = 0.0, ray = 0.0;
+            for (auto j = t.nbrStart[i]; j < t.nbrStart[i + 1]; ++j)
+            {
+                rax += t.rest[t.nbrIndex[j]].x;
+                ray += t.rest[t.nbrIndex[j]].y;
+            }
+            const double offX = rax * t.nbrInvCount[i] - t.rest[i].x - t.smoothBias[i].x;
+            const double offY = ray * t.nbrInvCount[i] - t.rest[i].y - t.smoothBias[i].y;
+            const double amt = p.smoothing * s.filterMask[i];
+            x[i] += amt * (avgX[i] - x[i] - offX);
+            y[i] += amt * (avgY[i] - y[i] - offY);
+        }
+    }
+
+    double maxError (const slink::Topology& t, const slink::State& s) const
+    {
+        double e = 0.0;
+        for (std::uint32_t i = 0; i < t.numLumps; ++i)
+        {
+            const auto p = slink::position (t, s, i);
+            e = std::max ({ e, std::abs (p.x - x[i]), std::abs (p.y - y[i]) });
+        }
+        return e;
+    }
+};
+
+// A small square grid with natural-length springs along rows and columns and
+// zero-length diagonals: row widths differ from the spider-cross's, so step()
+// takes its generic (not unrolled) path.
+slink::Topology makeTestGrid (int size)
+{
+    slink::TopologyBuilder b;
+    const auto lump = [size] (int r, int c) { return (std::uint32_t) (r * size + c); };
+    for (int r = 0; r < size; ++r)
+        for (int c = 0; c < size; ++c)
+        {
+            const bool edge = r == 0 || c == 0 || r == size - 1 || c == size - 1;
+            b.addLump (0.2 + 0.6 * c / (size - 1), 0.2 + 0.6 * r / (size - 1), edge ? slink::Constraint::fixXY : slink::Constraint::free);
+        }
+    for (int r = 0; r < size; ++r)
+        for (int c = 0; c < size; ++c)
+        {
+            if (c + 1 < size) b.addSpring (lump (r, c), lump (r, c + 1));
+            if (r + 1 < size) b.addSpring (lump (r, c), lump (r + 1, c));
+            if (r + 1 < size && c + 1 < size) b.addZeroLengthSpring (lump (r, c), lump (r + 1, c + 1));
+        }
+    b.setConstraint (lump (1, 1), slink::Constraint::fixX);   // exercise the per-axis masks
+    b.setConstraint (lump (1, 2), slink::Constraint::fixY);
+    for (int c = 0; c < size; ++c)
+        b.addToScanPath (lump (size / 2, c));
+    return b.finalise();
+}
+
+// The gathered, displacement-based step() matches the scatter reference, on the
+// unrolled spider-cross path and the generic path, with every force term on.
+void gatherMatchesScatterReference()
+{
+    struct Case { const char* name; slink::Topology topology; };
+    Case cases[] = { { "spider-cross settled", slink::makeSpiderCross() },
+                     { "spider-cross built", slink::makeSpiderCross (50, 15, slink::RestShape::built) },
+                     { "grid", makeTestGrid (9) } };
+
+    CHECK (cases[0].topology.nlWidth == 2 && cases[0].topology.linWidth == 6);
+    CHECK (cases[2].topology.nlWidth == 4 && cases[2].topology.linWidth == 2);
+
+    for (auto& c : cases)
+    {
+        const auto& t = c.topology;
+        slink::State s;
+        slink::initState (t, s);
+        slink::Random random;
+        std::vector<std::uint32_t> all (t.numLumps);
+        for (std::uint32_t i = 0; i < t.numLumps; ++i)
+            all[i] = i;
+        slink::hitNoise (s, all, 0.002f, random);
+
+        slink::Params params;
+        params.homing = 0.1f;
+        params.gravityY = -0.001f;
+        params.smoothing = 0.05f;
+        const auto p = slink::resolve (params, 60.0);
+
+        ReferenceMesh ref (t, s);
+        for (int i = 0; i < 20; ++i)
+        {
+            slink::step (t, s, p);
+            ref.step (t, s, p);
+        }
+        const double err = ref.maxError (t, s);
+        if (err >= 2.0e-6)
+            std::printf ("  %s: max error %g\n", c.name, err);
+        CHECK (err < 2.0e-6);   // float rounding over 20 steps; the hit is 0.002
+    }
+}
+
+// Displacement storage: at audio rate a time-scaled mesh comes properly to rest,
+// decaying exponentially without a floor. (With absolute positions, each step's
+// motion fell below float resolution near 0.5 and left a limit cycle with a
+// residual speed of ~6.5e-5.)
+void settlesBelowFloatFloor()
+{
+    slink::Voice v (slink::makeSpiderCross());
+    v.prepare (48000.0, 48000.0);
+    auto p = v.getParams();
+    p.integrator = slink::Integrator::timeScaled;
+    p.friction = 0.8f;
+    v.setParams (p);
+
+    v.noteOn (60, 1.0f);
+    std::vector<float> out (480);
+    for (int b = 0; b < 1000; ++b)   // 10 s
+        v.render (out.data(), 480);
+
+    float maxSpeed = 0.0f, maxDisp = 0.0f;
+    for (auto vel : v.getState().vel)
+        maxSpeed = std::max (maxSpeed, length (vel));
+    for (auto d : v.getState().disp)
+        maxDisp = std::max (maxDisp, length (d));
+    if (maxSpeed >= 1.0e-9f)
+        std::printf ("  residual speed %g, displacement %g\n", maxSpeed, maxDisp);
+    CHECK (maxSpeed < 1.0e-9f);
+    CHECK (maxDisp < 1.0e-9f);
 }
 
 } // namespace
@@ -525,6 +750,7 @@ int main()
         { "homing comes to rest",                      homingComesToRest },
         { "excitations and scan modes",                excitationsAndScanModes },
         { "free edges round trip",                     freeEdgesRoundTrip },
+        { "freed edges collapse with no note",         freedEdgesCollapse },
         { "grab, drag, release (time-scaled, 1 kHz)",  [] { grabDragRelease (slink::Integrator::timeScaled, 1000.0); } },
         { "grab, drag, release (time-scaled, 48 kHz)", [] { grabDragRelease (slink::Integrator::timeScaled, 48000.0); } },
         { "grab, drag, release (legacy, 60 Hz)",       [] { grabDragRelease (slink::Integrator::legacy, 60.0); } },
@@ -535,6 +761,8 @@ int main()
         { "deterministic",                             deterministic },
         { "coincident lumps stay finite",              coincidentLumpsStayFinite },
         { "drift mode has no spring force",            driftModeHasNoSpringForce },
+        { "gather step matches scatter reference",     gatherMatchesScatterReference },
+        { "settles below the float floor (48 kHz)",    settlesBelowFloatFloor },
     };
 
     for (auto& [name, fn] : tests)

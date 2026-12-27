@@ -15,7 +15,12 @@ int settleRestShapeImpl (Topology& t, double damp, int maxSteps)
     // (k = m = 1: the equilibrium doesn't depend on them), no filters or walls.
     // Converges when the largest net force on any movable lump is ~0.
     const auto n = (std::size_t) t.numLumps;
-    std::vector<double> x (t.restX.begin(), t.restX.end()), y (t.restY.begin(), t.restY.end());
+    std::vector<double> x (n), y (n);
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        x[i] = t.rest[i].x;
+        y[i] = t.rest[i].y;
+    }
     std::vector<double> vx (n, 0.0), vy (n, 0.0), fx (n), fy (n);
     std::vector<double> maskX (n), maskY (n);
 
@@ -64,24 +69,14 @@ int settleRestShapeImpl (Topology& t, double damp, int maxSteps)
     }
 
     for (std::size_t i = 0; i < n; ++i)
-    {
-        t.restX[i] = (float) x[i];
-        t.restY[i] = (float) y[i];
-    }
+        t.rest[i] = { (float) x[i], (float) y[i] };
 
-    // Rest offset from the neighbour average, so smoothing is zero at rest.
-    for (std::size_t i = 0; i < n; ++i)
-    {
-        double ax = 0.0, ay = 0.0;
-        for (auto j = t.nbrStart[i]; j < t.nbrStart[i + 1]; ++j)
-        {
-            ax += x[t.nbrIndex[j]];
-            ay += y[t.nbrIndex[j]];
-        }
-        const double inv = t.nbrInvCount[i];
-        t.smoothOffsetX[i] = inv > 0.0 ? (float) (ax * inv - x[i]) : 0.0f;
-        t.smoothOffsetY[i] = inv > 0.0 ? (float) (ay * inv - y[i]) : 0.0f;
-    }
+    // Rest-shape spring terms for the settled shape. It is in equilibrium (up to
+    // rounding the positions to float, which would otherwise hold every lump
+    // ~4e-8 away from rest), so make it exact, and smooth vibration only.
+    updateRestTables (t);
+    balanceRestShape (t);
+    std::fill (t.smoothBias.begin(), t.smoothBias.end(), Vec2 {});
 
     return steps;
 }

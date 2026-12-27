@@ -83,8 +83,21 @@ StepParams resolve (const Params& params, double physicsRateHz);
 
 /** Advances the mesh by one physics step. Allocation-free.
     Order (as in the reference model): spring forces -> integrate (with gravity
-    and homing forces) + walls -> smoothing. */
+    and homing forces) + walls -> smoothing.
+
+    Each lump gathers its own spring forces and smoothing average from its
+    neighbour row (Topology::row), so the loops have no write conflicts and a
+    fixed length. Rows of the spider-cross's width are unrolled at compile time. */
 void step (const Topology& topology, State& state, const StepParams& p) noexcept;
+
+/** Makes a Topology's rest shape an exact equilibrium of step() for its free
+    lumps: sets their restForce so that the spring forces on them at zero
+    displacement are exactly 0 in float arithmetic. Constrained lumps keep their
+    real rest force (the pin holds against it; freeing them lets it act). For
+    meshes settled to force balance (settleRestShape() calls it): the free lumps
+    must already be in balance up to rounding. With minCompression > 0, exact
+    only while no spring is compressed past the cap at rest. */
+void balanceRestShape (Topology& topology);
 
 /** Small, fast, deterministic random number generator (real-time safe). */
 struct Random
@@ -102,7 +115,7 @@ struct Random
 };
 
 /** Excites the mesh: adds uniform noise of up to +/- amplitude to the x and y
-    position of each free lump in `lumps` (normally the scan path). */
+    displacement of each free lump in `lumps` (normally the scan path). */
 void hitNoise (State& state, const std::vector<std::uint32_t>& lumps, float amplitude, Random& random) noexcept;
 
 } // namespace slink

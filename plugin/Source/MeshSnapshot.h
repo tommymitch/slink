@@ -1,5 +1,7 @@
 #pragma once
 
+#include "slink/Vec2.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -9,9 +11,9 @@
 namespace slink::plugin
 {
 
-/** Lock-free audio -> GUI hand-over of lump positions (triple buffer).
+/** Lock-free audio -> GUI hand-over of lump displacements from rest (triple buffer).
 
-    The audio thread publish()es the latest positions; the GUI thread fetch()es
+    The audio thread publish()es the latest displacements; the GUI thread fetch()es
     the newest complete copy. Neither side ever blocks or allocates, and the GUI
     never sees a half-written frame. Sized once at construction. */
 class MeshSnapshot
@@ -19,24 +21,20 @@ class MeshSnapshot
 public:
     struct Frame
     {
-        std::vector<float> x, y;
+        std::vector<Vec2> disp;   // displacement from Topology::rest
     };
 
     explicit MeshSnapshot (std::size_t numLumps)
     {
         for (auto& f : frames)
-        {
-            f.x.assign (numLumps, 0.0f);
-            f.y.assign (numLumps, 0.0f);
-        }
+            f.disp.assign (numLumps, {});
     }
 
     /** Audio thread. */
-    void publish (const float* x, const float* y) noexcept
+    void publish (const Vec2* disp) noexcept
     {
         auto& f = frames[(size_t) back];
-        std::copy (x, x + f.x.size(), f.x.begin());
-        std::copy (y, y + f.y.size(), f.y.begin());
+        std::copy (disp, disp + f.disp.size(), f.disp.begin());
         back = middle.exchange (back | dirtyBit, std::memory_order_acq_rel) & indexMask;
     }
 

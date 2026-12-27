@@ -54,13 +54,13 @@ So each later stage can be judged by ear as well as by benchmark numbers.
 - [ ] Not exposed: speed (just 1/sqrt(mass)), syrup (a friction preset), asymmetry (needs per-lump/per-spring arrays and a worst-case guard), the remaining touch modes and custom scan paths (stage 4; the command queue they needed is in).
 
 ### Stage 2: optimise
-- [ ] Run the benchmark loop at real-time / audio-thread priority (macOS QoS), so OS scheduling outliers don't mask real worst-case changes (one 48 kHz run showed a single 155% block with a normal 49% p99)
-- [ ] Profile (Instruments / `perf`-style sampling) to find the real hotspots
-- [ ] Spring ordering for cache locality
-- [ ] SIMD: batch springs by graph colouring so no batch shares a lump, if profiling says it's worth it
-- [ ] Goal: **audio-rate physics at 64-sample blocks with max load < 50%**
-- [ ] Benchmark and record each change
-- [ ] **Float precision floor at audio rate (time-scaled):** each step moves a lump by ~4e-8, below float resolution for a coordinate near 0.5 (~6e-8), so motion never fully settles and leaves a tiny limit cycle (residual speed ~6.5e-5 at default stiffness, ~2e-3 at the guard maximum; displacement ~1e-7, about -140 dB, inaudible). Storing displacement from rest instead of absolute position would fix it (and improve precision generally); fold into the layout work.
+- [x] **Benchmark at high priority:** blocks now run back-to-back on a user-interactive QoS thread (performance core, full clock), which removed the OS outliers (audio-rate max 107% → 31% for the same stage 1 code). `--paced` runs like a host instead: a real-time (Mach time-constraint) thread, one block per block period. Paced load says more about power management than code: macOS clocks the core down between blocks until the thread is ~75% busy, so stage 1 and stage 2 code both read ~73-75% paced at 64 samples, though stage 2 costs 1.5x less (busy-waiting instead of sleeping gives the back-to-back figure). Use `--paced` to check for missed deadlines (max < 100%), the default to compare code. Paced runs are labelled `<label>-paced` in `results.csv`. (A time-constraint thread that runs flat out is throttled hard, so it is only used paced.)
+- [x] **Profile:** per-phase timing of `step()` (stage 1): linear springs 37%, smoothing 33%, non-linear springs 23%, integrate 6%. The scatter-adds and the variable-length CSR smoothing loop dominated.
+- [x] **Gather layout** (replaces "spring ordering" and "SIMD by graph colouring"): each lump gathers its own forces from a fixed-width neighbour row (`uint16` indices, non-linear slots first, unused slots point at the lump itself), with interleaved `Vec2` state (one load per neighbour). Three loops: gather springs → integrate (vectorises) → smooth (gather + apply). Plain C++: no intrinsics, no compiler extensions (vector types were no faster). Prototypes, same process, interleaved: column tables 1.36x; interleaved xy + row 2.0x; + displacement storage 1.75x. Per-lump data is ~6 KB, all in L1, so lump/spring ordering doesn't matter.
+- [x] **Goal met: audio-rate physics at 64-sample blocks, max 31.6%** (mean 25.1%, p99 27.6%; stage 1: 42.4% / 48.6% / 54-122%).
+- [x] **Float precision floor fixed:** positions are stored as displacement from rest (`State::disp`), so small motion keeps full float resolution. `balanceRestShape()` makes the settled shape an exact float equilibrium (it was ~4e-8 off after rounding to float). Residual after a hit at audio rate: time-scaled decays exponentially with no floor seen (< 1e-12 at 20 s; was a limit cycle at speed ~6.5e-5); legacy settles to speed ~1e-8, displacement ~4e-9 (about -170 dB), the rounding floor of the per-spring force. An exact "change from rest" spring formula removed even that, but cost 70% of the step time (long divide/sqrt chain per spring), so it was dropped. Test: `settles below the float floor`.
+- [x] Gather step checked against a double-precision scatter reference (spider-cross settled and built, and a grid mesh that takes the generic row-width path; homing, gravity, smoothing on) and the local parity test (gentle hit now 90 dB signal-to-error, was 79 dB).
+- [ ] Possible further gains if needed: the smoothing pass (~30% of the step) could be folded into the spring gather if smoothing becomes a force (stage 1c item), since both read the same neighbours; `minCompression` could be compiled out when off.
 
 ### Stage 3: Slink plugin (builds on the 1b target)
 - [x] Physics rate derived from the host sample rate (fixed rates, or "audio rate" = the host's rate)
@@ -100,7 +100,9 @@ cmake --build build --target slink_bench
 build/bench/slink_bench_artefacts/Release/slink_bench --label "stageN-what-changed"
 ```
 
-Options: `--engines`, `--rates 60,1000,4000,48000`, `--blocks 64,128,256,512`, `--seconds`, `--no-csv`, `--list`.
+Options: `--engines`, `--rates 60,1000,4000,48000`, `--blocks 64,128,256,512`, `--seconds`, `--paced`, `--no-csv`, `--list`.
+
+By default blocks run back-to-back on a high-priority thread, which measures what the code costs. `--paced` runs like a host's audio thread (real-time, one block per block period); its load mostly reflects CPU clock-down between blocks, so use it to check for missed deadlines rather than to compare code.
 Every run appends to `bench/results.csv` with a timestamp, label and git commit.
 
 **Load** is the callback time as a percentage of the real-time budget (block size ÷ sample rate; 1333 µs for 64 samples at 48 kHz).
@@ -122,3 +124,8 @@ The **max** column matters most, because one late block is an audible dropout. I
 | 1c | slink-core | 48 kHz (audio rate) | 64 | 42.4% | 48.6% | 70.1% | Homing force in the integrate loop: +2% until specialised (loop compiled with/without homing); now back to stage 1 cost. Max is a single OS outlier (time-scaled 57.4%) |
 | 4 | slink-core | 48 kHz (audio rate) | 64 | 41.3% | 47.6% | 121.7% | Touch grab (one branch per step when not grabbing): no change in cost. Max is OS jitter on a loaded machine (load average 5.6; time-scaled 108.9%) |
 | 4 | slink-core | 48 kHz (audio rate) | 64 | 42.9% | 48.3% | 56.0% | Touch force field (another branch per step when off): within noise (load average 7) |
+| 2 | slink-core | 60 Hz | 64 | 0.12% | 0.87% | 1.14% | Back-to-back on a high-priority thread from here on |
+| 2 | slink-core | 1 kHz | 64 | 0.65% | 1.04% | 1.55% | |
+| 2 | slink-core | 4 kHz | 64 | 2.12% | 2.65% | 3.20% | |
+| 2 | slink-core | 48 kHz (audio rate) | 64 | **25.1%** | 27.6% | 31.6% | **Goal met.** Gathered neighbour rows, interleaved `Vec2`, displacement storage: ~5.2 µs per step (1.5x faster). Time-scaled the same. Stage 1 code on the same thread: 37.9% / 43.7% / 107% |
+| 2 | slink-core | 48 kHz (audio rate) | 64 | 60-73% | 74-89% | 75-97% | `--paced` (host-like). Stage 1 code: 73-75% / 83-108% / 84-122%. Dominated by CPU clock-down between blocks (see stage 2) |
