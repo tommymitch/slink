@@ -2,6 +2,7 @@
 
 #include "slink/MeshBuilders.h"
 #include "slink/Physics.h"
+#include "slink/SoftClip.h"
 #include "slink/Voice.h"
 
 #include <algorithm>
@@ -352,6 +353,25 @@ void recoversFromNonFinite()
             CHECK (allFinite (out) && allFinite (s.disp) && allFinite (s.vel));
             CHECK (std::any_of (out.begin(), out.end(), [] (float x) { return std::abs (x) > 1.0e-3f; }));
         }
+}
+
+// Output protection: transparent at normal levels, never past full scale,
+// smooth and symmetric in between.
+void softClipper()
+{
+    float previous = -1.0f;
+    for (int i = -7000; i <= 7000; ++i)   // +-70: past the largest gain (+36 dB)
+    {
+        const float x = 0.01f * (float) i;
+        const float y = slink::softClip (x);
+        CHECK (std::abs (y) <= 1.0f);
+        CHECK (y >= previous);                       // never folds back
+        CHECK (y - previous <= 0.0101f);             // no jumps: slope at most 1
+        CHECK (y == -slink::softClip (-x));
+        if (std::abs (x) < 0.7f)
+            CHECK (y == x);
+        previous = y;
+    }
 }
 
 // Touch: a grabbed patch follows the drag, pulls its neighbours through the
@@ -778,6 +798,7 @@ int main()
         { "free edges round trip",                     freeEdgesRoundTrip },
         { "freed edges collapse with no note",         freedEdgesCollapse },
         { "recovers from NaN and infinity",            recoversFromNonFinite },
+        { "soft clipper",                              softClipper },
         { "grab, drag, release (time-scaled, 1 kHz)",  [] { grabDragRelease (slink::Integrator::timeScaled, 1000.0); } },
         { "grab, drag, release (time-scaled, 48 kHz)", [] { grabDragRelease (slink::Integrator::timeScaled, 48000.0); } },
         { "grab, drag, release (legacy, 60 Hz)",       [] { grabDragRelease (slink::Integrator::legacy, 60.0); } },

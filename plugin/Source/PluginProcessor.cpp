@@ -153,6 +153,10 @@ void SlinkProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     gain.setTargetValue (juce::Decibels::decibelsToGain (params.gain->load()));
     gain.applyGain (out, numSamples);
 
+    // The gain goes up to +36 dB: never send more than full scale to the speakers.
+    for (int i = 0; i < numSamples; ++i)
+        out[i] = slink::softClip (out[i]);
+
     for (int ch = 1; ch < buffer.getNumChannels(); ++ch)
         buffer.copyFrom (ch, 0, buffer, 0, 0, numSamples);
 

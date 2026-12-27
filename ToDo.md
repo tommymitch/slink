@@ -68,6 +68,7 @@ So each later stage can be judged by ear as well as by benchmark numbers.
 - [x] Parameters: physics rate, integrator, spring, mass, friction, smoothing, homing ("still"), drift, gravity, velocity sensitivity (speed left out, see stage 1c)
 - [x] Correct MIDI handling: iterate all events sample-accurately, note-off with last-note priority, all-sound-off resets
 - [x] GUI → audio command FIFO: `plugin/Source/CommandQueue.h` (grab, drag, release, reset; lock-free, fixed size, drags dropped when it's half full so grab/release always fit). The audio → GUI position snapshot is `plugin/Source/MeshSnapshot.h`
+- [x] Output protection: a soft clipper after the gain (`slink/SoftClip.h`), untouched below 0.7, never past full scale. Normal notes at the default gain peak around 0.4.
 - [ ] Benchmark the real `processBlock` (via the plugin's processor in `slink_bench`)
 - [ ] Validate with pluginval (not installed yet)
 

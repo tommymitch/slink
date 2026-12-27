@@ -7,6 +7,7 @@
 #include "MeshSnapshot.h"
 #include "Parameters.h"
 #include "slink/MeshBuilders.h"
+#include "slink/SoftClip.h"
 #include "slink/Voice.h"
 
 #include <array>
