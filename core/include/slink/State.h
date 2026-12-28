@@ -33,6 +33,10 @@ struct State
     std::vector<Vec2>  accelMask;   // x: 0 = fixX; y: 0 = fixY
     std::vector<float> filterMask;  // 0 = any constraint (homing/smoothing skip it)
 
+    // Replaces the pins' pull on constrained lumps that have been freed
+    // (Topology::heldRestForce). No effect on lumps that are still pinned.
+    bool holdTension = false;
+
     // Scratch for step().
     std::vector<Vec2> force, next;
 };

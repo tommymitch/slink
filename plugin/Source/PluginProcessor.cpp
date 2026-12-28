@@ -51,7 +51,7 @@ void SlinkProcessor::applyParameters (bool force) noexcept
 
     voice.velocitySensitivity = params.velocity->load();
 
-    voice.setFreeEdges (params.freeEdges->load() >= 0.5f);
+    voice.setEdgeMode ((slink::EdgeMode) std::clamp ((int) params.edges->load(), 0, 2));
     voice.excitation = (slink::Excitation) std::clamp ((int) params.excitation->load(), 0, 2);
     voice.harmonicX  = (int) params.harmonicX->load();
     voice.harmonicY  = (int) params.harmonicY->load();

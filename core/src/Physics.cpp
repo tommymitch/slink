@@ -115,7 +115,7 @@ namespace
         const Vec2* __restrict u = s.disp.data();
         Vec2* __restrict f = s.force.data();
         const std::uint16_t* rows = t.row.data();
-        const Vec2* __restrict restForce = t.restForce.data();
+        const Vec2* __restrict restForce = (s.holdTension ? t.heldRestForce : t.restForce).data();
         const Vec2* __restrict nlDelta = t.nlSlotDelta.data();
         const float* __restrict nlRest = t.nlSlotRest.data();
 
@@ -276,8 +276,12 @@ void balanceRestShape (Topology& t)
     // Only free lumps are in balance. Constrained ones (the spider-cross's rim
     // and hub) are held against a real net force, which must stay: it is what
     // pulls them in when they are freed. They keep the true linear rest term.
+    // heldRestForce balances those too, standing in for the pins.
     for (std::uint32_t i = 0; i < t.numLumps; ++i)
+    {
+        t.heldRestForce[i] = -s.force[i];
         t.restForce[i] = t.defaultConstraints[i] == Constraint::free ? -s.force[i] : linearRestForce[i];
+    }
 }
 
 void step (const Topology& t, State& s, const StepParams& p) noexcept

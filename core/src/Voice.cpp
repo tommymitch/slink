@@ -74,7 +74,7 @@ void Voice::reset() noexcept
     numGrabbed = 0;                 // resetState() rebuilds the masks the grab changed
     fieldActive = false;
     resetState (topology, state);
-    applyFreeEdges();
+    applyEdgeMode();
     scan.reset();
     highPass.reset();
     stepPhase = 0.0;
@@ -126,15 +126,15 @@ void Voice::noteOn (int noteNumber, float velocity) noexcept
     }
 }
 
-void Voice::setFreeEdges (bool shouldBeFree) noexcept
+void Voice::setEdgeMode (EdgeMode mode) noexcept
 {
-    if (shouldBeFree == freeEdges)
+    if (mode == edgeMode)
         return;
 
     release();   // the grabbed set may include edge lumps whose constraint is about to change
-    freeEdges = shouldBeFree;
+    edgeMode = mode;
 
-    if (! freeEdges)
+    if (edgeMode == EdgeMode::pinned)
     {
         // Put the edge lumps back where they belong before pinning them there.
         for (std::uint32_t i = 0; i < topology.numLumps; ++i)
@@ -145,16 +145,17 @@ void Voice::setFreeEdges (bool shouldBeFree) noexcept
             }
     }
 
-    applyFreeEdges();
+    applyEdgeMode();
 }
 
-void Voice::applyFreeEdges() noexcept
+void Voice::applyEdgeMode() noexcept
 {
+    state.holdTension = edgeMode == EdgeMode::floating;
     for (std::uint32_t i = 0; i < topology.numLumps; ++i)
     {
         if (topology.defaultConstraints[i] == Constraint::free)
             continue;
-        if (freeEdges)
+        if (edgeMode != EdgeMode::pinned)
         {
             setConstraint (state, i, Constraint::free);
             state.homeDisp[i] = {};   // displacement still measured from rest

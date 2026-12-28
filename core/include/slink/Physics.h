@@ -103,7 +103,8 @@ void step (const Topology& topology, State& state, const StepParams& p) noexcept
 /** Makes a Topology's rest shape an exact equilibrium of step() for its free
     lumps: sets their restForce so that the spring forces on them at zero
     displacement are exactly 0 in float arithmetic. Constrained lumps keep their
-    real rest force (the pin holds against it; freeing them lets it act). For
+    real rest force (the pin holds against it; freeing them lets it act), and
+    heldRestForce balances every lump, for edges freed with their tension kept. For
     meshes settled to force balance (settleRestShape() calls it): the free lumps
     must already be in balance up to rounding. With minCompression > 0, exact
     only while no spring is compressed past the cap at rest. */

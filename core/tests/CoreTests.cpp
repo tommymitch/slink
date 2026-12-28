@@ -272,7 +272,7 @@ void freeEdgesRoundTrip()
 {
     slink::Voice v (slink::makeSpiderCross());
     v.prepare (48000.0, 1000.0);
-    v.setFreeEdges (true);
+    v.setEdgeMode (slink::EdgeMode::free);
     v.noteOn (60, 1.0f);
 
     std::vector<float> out (480);
@@ -287,7 +287,7 @@ void freeEdgesRoundTrip()
             moved = std::max (moved, length (s.disp[i]));
     CHECK (moved > 1.0e-3f);   // the edges really were free
 
-    v.setFreeEdges (false);
+    v.setEdgeMode (slink::EdgeMode::pinned);
     for (int b = 0; b < 100; ++b)
         v.render (out.data(), 480);
     for (std::uint32_t i = 0; i < t.numLumps; ++i)
@@ -297,9 +297,9 @@ void freeEdgesRoundTrip()
         }
 
     // reset() keeps the free-edges setting.
-    v.setFreeEdges (true);
+    v.setEdgeMode (slink::EdgeMode::free);
     v.reset();
-    CHECK (v.getFreeEdges());
+    CHECK (v.getEdgeMode() == slink::EdgeMode::free);
     CHECK (s.moveMask[0] == 1.0f);
 }
 
@@ -324,11 +324,90 @@ void freedEdgesCollapse()
         v.render (out.data(), 480);
     CHECK (radius (rim) == rimAtRest);
 
-    v.setFreeEdges (true);
+    v.setEdgeMode (slink::EdgeMode::free);
     for (int b = 0; b < 500; ++b)   // 5 s, no notes
         v.render (out.data(), 480);
     CHECK (allFinite (s.disp));
     CHECK (radius (rim) < 0.5f * rimAtRest);
+}
+
+// Floating edges: no pins, but their pull stays. Silent and exactly still until
+// played; then the edges move, the mesh keeps its shape and dies away.
+void floatingEdges()
+{
+    slink::Voice v (slink::makeSpiderCross());
+    v.prepare (48000.0, 1000.0);
+    slink::Params p;
+    p.integrator = slink::Integrator::timeScaled;
+    p.friction = 0.98f;   // enough damping to settle within the test
+    v.setParams (p);
+    const auto& t = v.getTopology();
+    const auto& s = v.getState();
+    std::vector<float> out (480);
+    const auto run = [&] (int blocks)
+    {
+        for (int b = 0; b < blocks; ++b)
+            v.render (out.data(), 480);
+    };
+    const auto isEdge = [&] (std::uint32_t i) { return t.defaultConstraints[i] != slink::Constraint::free; };
+    const auto largestEdgeMove = [&]
+    {
+        float d = 0.0f;
+        for (std::uint32_t i = 0; i < t.numLumps; ++i)
+            if (isEdge (i))
+                d = std::max (d, length (s.disp[i]));
+        return d;
+    };
+    const auto rimRadius = [&]   // mean, about the rim's own centre (the mesh can drift)
+    {
+        slink::Vec2 centre {};
+        for (std::uint32_t i = t.numLumps - 50; i < t.numLumps; ++i)
+            centre += (1.0f / 50.0f) * slink::position (t, s, i);
+        float r = 0.0f;
+        for (std::uint32_t i = t.numLumps - 50; i < t.numLumps; ++i)
+            r += length (slink::position (t, s, i) - centre) / 50.0f;
+        return r;
+    };
+    const auto energy = [&]
+    {
+        double e = 0.0;
+        for (auto w : s.vel)
+            e += (double) dot (w, w);
+        return e;
+    };
+
+    v.setEdgeMode (slink::EdgeMode::floating);
+    run (100);
+    CHECK (std::all_of (s.disp.begin(), s.disp.end(), [] (slink::Vec2 d) { return d == slink::Vec2 {}; }));
+
+    v.noteOn (60, 1.0f);
+    run (100);
+    const double early = energy();
+    CHECK (largestEdgeMove() > 1.0e-3f);
+    run (1000);   // 10 s
+    CHECK (allFinite (s.disp));
+    CHECK (energy() < 1.0e-3 * early);
+    CHECK (rimRadius() > 0.45f);
+
+    // Kept across reset(), and pinning puts the edges back exactly.
+    v.reset();
+    CHECK (v.getEdgeMode() == slink::EdgeMode::floating && s.holdTension);
+    v.noteOn (60, 1.0f);
+    run (100);
+    v.setEdgeMode (slink::EdgeMode::pinned);
+    run (100);
+    CHECK (! s.holdTension && largestEdgeMove() == 0.0f);
+
+    // A collapsed mesh is pushed open again.
+    v.reset();
+    v.setEdgeMode (slink::EdgeMode::free);
+    run (300);
+    CHECK (rimRadius() < 0.25f);
+    v.setEdgeMode (slink::EdgeMode::floating);
+    run (1000);
+    std::printf ("     free -> floating: rim radius after 10 s %.3f (0.5 at rest)\n", rimRadius());
+    CHECK (allFinite (s.disp));
+    CHECK (rimRadius() > 0.4f);
 }
 
 // A NaN or infinity in the mesh gives one silent block, then the voice plays on.
@@ -887,6 +966,7 @@ int main()
         { "excitations and scan modes",                excitationsAndScanModes },
         { "free edges round trip",                     freeEdgesRoundTrip },
         { "freed edges collapse with no note",         freedEdgesCollapse },
+        { "floating edges",                            floatingEdges },
         { "recovers from NaN and infinity",            recoversFromNonFinite },
         { "scan reading is anti-aliased",              scanAntiAliasing },
         { "scan latency",                              scanLatency },

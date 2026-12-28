@@ -174,6 +174,8 @@ void updateRestTables (Topology& t)
             t.smoothBias[i] = { (float) (ax * inv - rest (i, 0)), (float) (ay * inv - rest (i, 1)) };
         }
     }
+
+    t.heldRestForce = t.restForce;
 }
 
 } // namespace slink

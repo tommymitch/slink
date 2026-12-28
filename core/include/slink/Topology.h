@@ -67,6 +67,11 @@ struct Topology
         arithmetic (see balanceRestShape()). */
     std::vector<Vec2> restForce;
 
+    /** Used instead of restForce when State::holdTension is set: constrained lumps
+        also get the pull their pins provided, so a settled mesh keeps its shape
+        with the pins gone. The same as restForce for a mesh that isn't settled. */
+    std::vector<Vec2> heldRestForce;
+
     /** Smoothing pulls each lump towards its neighbours' average displacement,
         plus this. Zero for a settled mesh (smoothing acts on vibration only); for
         a built mesh it is the rest shape's own offset from the neighbour average,

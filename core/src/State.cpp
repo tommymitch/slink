@@ -28,6 +28,7 @@ void resetState (const Topology& topology, State& s)
     std::fill (s.vel.begin(), s.vel.end(), Vec2 {});
     std::fill (s.homeDisp.begin(), s.homeDisp.end(), Vec2 {});
 
+    s.holdTension = false;
     for (std::uint32_t i = 0; i < topology.numLumps; ++i)
         setConstraint (s, i, topology.defaultConstraints[i]);
 }
