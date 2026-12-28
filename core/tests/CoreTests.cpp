@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 namespace
@@ -353,6 +354,95 @@ void recoversFromNonFinite()
             CHECK (allFinite (out) && allFinite (s.disp) && allFinite (s.vel));
             CHECK (std::any_of (out.begin(), out.end(), [] (float x) { return std::abs (x) > 1.0e-3f; }));
         }
+}
+
+// A high note on a still mesh: energy below 20 kHz (at 48 kHz) that isn't at a
+// harmonic of the note is aliasing. The note fits the analysis length exactly,
+// so harmonic h lands in one bin, folded back if it is above Nyquist.
+double scanAliasingDb (bool antiAliased)
+{
+    const auto t = slink::makeSpiderCross();
+    slink::State s;
+    slink::initState (t, s);
+    slink::Random random;
+    slink::hitNoise (s, t.scanPath, 0.1f, random);
+
+    slink::ScanReader scan;
+    scan.setAntiAliased (antiAliased);
+    scan.prepare (t);
+    scan.capture (t, s);
+    scan.capture (t, s);
+
+    constexpr int size = 16384, cycles = 713, audible = size * 20 / 48;   // 713 cycles = 2089 Hz, about C7
+    std::vector<double> x;
+    for (int i = -100; i < size; ++i)
+    {
+        const double phase = (double) (((i + size) * (long long) cycles) % size) / size;
+        const float y = scan.read (phase, (double) cycles / size);
+        if (i >= 0)   // the filter has filled up
+            x.push_back (y);
+    }
+
+    double harmonic = 0.0, alias = 0.0;
+    for (int h = 1; h <= 150; ++h)
+    {
+        int bin = (h * cycles) % size;
+        bin = std::min (bin, size - bin);
+        if (bin >= audible)
+            continue;
+        double re = 0.0, im = 0.0;
+        for (int i = 0; i < size; ++i)
+        {
+            const double a = 2.0 * std::numbers::pi * (double) (((long long) i * bin) % size) / size;
+            re += x[(size_t) i] * std::cos (a);
+            im += x[(size_t) i] * std::sin (a);
+        }
+        (h * cycles < audible ? harmonic : alias) += re * re + im * im;
+    }
+    return 10.0 * std::log10 (alias / harmonic);
+}
+
+void scanAntiAliasing()
+{
+    const double raw = scanAliasingDb (false), clean = scanAliasingDb (true);
+    std::printf ("     aliasing at 2.1 kHz: raw %.1f dB, anti-aliased %.1f dB\n", raw, clean);
+    CHECK (raw > -15.0);     // the test can hear it
+    CHECK (clean < -40.0);
+}
+
+// Apart from aliasing, anti-aliased reading is the raw one, latencySamples() later.
+void scanLatency()
+{
+    const auto t = slink::makeSpiderCross();
+    slink::State s;
+    slink::initState (t, s);
+    const auto n = t.scanPath.size();
+    for (std::size_t i = 0; i < n; ++i)
+        s.disp[t.scanPath[i]].y = 0.5f * (float) std::sin (2.0 * std::numbers::pi * (double) i / (double) n);
+
+    slink::ScanReader raw, clean;
+    raw.setAntiAliased (false);
+    std::vector<float> a, b;
+    for (auto* scan : { &raw, &clean })
+    {
+        scan->setMode (slink::ScanMode::yPosition);
+        scan->prepare (t);
+        scan->capture (t, s);
+        scan->capture (t, s);
+        for (int i = 0; i < 1000; ++i)
+            (scan == &raw ? a : b).push_back (scan->read (std::fmod (i * 0.013, 1.0), 0.013));
+    }
+
+    const auto latency = (std::size_t) clean.latencySamples();
+    CHECK (raw.latencySamples() == 0 && latency == 16);
+    float worst = 0.0f, peak = 0.0f;
+    for (std::size_t i = 100; i < b.size(); ++i)
+    {
+        worst = std::max (worst, std::abs (b[i] - a[i - latency]));
+        peak = std::max (peak, std::abs (b[i]));
+    }
+    CHECK (peak > 0.1f);
+    CHECK (worst < 0.01f * peak);
 }
 
 // Output protection: transparent at normal levels, never past full scale,
@@ -798,6 +888,8 @@ int main()
         { "free edges round trip",                     freeEdgesRoundTrip },
         { "freed edges collapse with no note",         freedEdgesCollapse },
         { "recovers from NaN and infinity",            recoversFromNonFinite },
+        { "scan reading is anti-aliased",              scanAntiAliasing },
+        { "scan latency",                              scanLatency },
         { "soft clipper",                              softClipper },
         { "grab, drag, release (time-scaled, 1 kHz)",  [] { grabDragRelease (slink::Integrator::timeScaled, 1000.0); } },
         { "grab, drag, release (time-scaled, 48 kHz)", [] { grabDragRelease (slink::Integrator::timeScaled, 48000.0); } },

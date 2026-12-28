@@ -149,3 +149,5 @@ timestamp,label,commit,engine,sample_rate,physics_rate,block,budget_us,mean_us,p
 2026-12-24T16:02:35,stage2-gather-rows-displacement-paced,7767cda,slink-core,48000,48000,512,10666.7,4215.32,4797.75,7285.96,39.5186,44.9789,68.3059,yes
 2026-12-24T16:02:35,stage2-gather-rows-displacement-paced,7767cda,slink-core-ts,48000,48000,64,1333.33,807.013,994,1034.25,60.526,74.55,77.5688,yes
 2026-12-24T16:02:35,stage2-gather-rows-displacement-paced,7767cda,slink-core-ts,48000,48000,512,10666.7,4384.56,4792.96,4812.58,41.1053,44.934,45.118,yes
+2026-12-27T19:45:15,scan-anti-aliased,ccadd20,slink-core,48000,60,64,1333.33,6.99444,26.125,46.125,0.524583,1.95938,3.45938,yes
+2026-12-27T19:45:15,scan-anti-aliased,ccadd20,slink-core,48000,48000,64,1333.33,343.308,417.041,675.875,25.7481,31.2781,50.6906,yes

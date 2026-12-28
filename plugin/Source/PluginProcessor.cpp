@@ -23,6 +23,7 @@ void SlinkProcessor::prepareToPlay (double newSampleRate, int)
     lastPhysicsRate = params.physicsRateHz (sampleRate);
     voice.prepare (sampleRate, lastPhysicsRate);
     applyParameters (true);
+    setLatencySamples (voice.latencySamples());
 
     gain.reset (sampleRate, 0.02);
     gain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.gain->load()));

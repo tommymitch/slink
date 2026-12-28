@@ -89,8 +89,7 @@ So each later stage can be judged by ear as well as by benchmark numbers.
 - [ ] Polyphony: several `State`s sharing one `Topology`
 - [ ] New mesh shapes, plus ports of the legacy ones (square-cross, line, grounded line, triangle, holed spider, droplet with pressure)
 - [ ] Other scan modes: speed, spring force, y-position
-- [ ] **Anti-aliased scan reading** (to discuss): the scan path is read as a raw linearly interpolated wavetable, so it aliases. Options: oversampling + decimation filter, mipmapped (band-limited) tables rebuilt per physics frame, or band-limited interpolation. Must stay cheap enough for audio-rate physics, where the table changes every sample.
-- [ ] Cubic interpolation for scan reading (may be folded into the anti-aliasing work)
+- [x] **Anti-aliased scan reading:** the table is read at 4x the sample rate with cubic interpolation, then filtered and decimated (129-tap linear phase, 16 samples of latency, reported to the host). Non-harmonic energy below 20 kHz on a still mesh, C4 / C5 / C6 / C7: raw -33 / -24 / -12 / -3 dB, now -91 / -82 / -65 / -44 dB, for ~2 µs per 64-sample block. Least effective in legacy mode at audio rate (about -36 to -39 dB), where the mesh itself moves very fast. `ScanReader::setAntiAliased (false)` gives the raw reading (used by the parity test).
 - [ ] Windows build check
 
 ## Benchmarking

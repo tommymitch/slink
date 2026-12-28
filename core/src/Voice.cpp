@@ -303,7 +303,7 @@ void Voice::render (float* output, int numSamples) noexcept
             scan.capture (topology, state);
         }
 
-        output[i] = highPass.process (scan.read (phase)) * volume;
+        output[i] = highPass.process (scan.read (phase, phaseIncrement)) * volume;
 
         phase += phaseIncrement;
         if (phase >= 1.0)

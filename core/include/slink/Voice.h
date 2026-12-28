@@ -91,7 +91,10 @@ public:
     const State& getState() const noexcept { return state; }
     State& getState() noexcept { return state; }
 
-    /** For tests: override the crossfade increment chosen by prepare(). */
+    /** How far the output lags the mesh and the notes (anti-aliasing filter). */
+    int latencySamples() const noexcept { return scan.latencySamples(); }
+
+    /** For tests: raw reading, or overriding the crossfade increment chosen by prepare(). */
     ScanReader& getScanReader() noexcept { return scan; }
 
 private:

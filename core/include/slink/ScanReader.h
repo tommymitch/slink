@@ -2,6 +2,8 @@
 
 #include "State.h"
 
+#include <array>
+
 namespace slink
 {
 
@@ -21,7 +23,9 @@ enum class ScanMode
     oscillator phase, crossfading from the previous table to the new one so
     sub-audio physics rates don't click.
 
-    (Not yet band-limited: see "Anti-aliased scan reading" in ToDo.md.) */
+    The table is read at 4x the sample rate with cubic interpolation, then
+    filtered and decimated, which removes nearly all audible aliasing and delays
+    the output by latencySamples() samples. */
 class ScanReader
 {
 public:
@@ -37,13 +41,43 @@ public:
     void setMode (ScanMode m) noexcept { mode = m; }
     ScanMode getMode() const noexcept { return mode; }
 
+    /** false = one linearly interpolated read per sample, as in the reference
+        model: it aliases, but has no latency. For comparisons and tests. */
+    void setAntiAliased (bool b) noexcept { antiAliased = b; }
+    int latencySamples() const noexcept { return antiAliased ? Decimator::delay : 0; }
+
     /** Captures the current mesh shape as the new table. Allocation-free. */
     void capture (const Topology& topology, const State& state) noexcept;
 
-    /** One output sample at oscillator phase [0, 1). */
-    float read (double phase) noexcept;
+    /** One output sample at oscillator phase [0, 1), where the phase moves by
+        phaseIncrement (< 1) per output sample. */
+    float read (double phase, double phaseIncrement) noexcept;
 
 private:
+    /** Linear-phase low-pass at the output's Nyquist frequency (Kaiser window,
+        ~80 dB), evaluated only at the output rate. The coefficients are relative
+        to the sample rate, so they are the same at every rate. */
+    struct Decimator
+    {
+        static constexpr int factor = 4;    // oversampling
+        static constexpr int delay = 16;    // output samples
+        static constexpr int length = 2 * factor * delay + 1;
+
+        Decimator();
+        void reset() noexcept { history.fill (0.0f); writeIndex = 0; }
+        void push (float x) noexcept;
+        float output() const noexcept;
+
+        std::array<float, length> coeffs {};
+        std::array<float, 2 * length> history {};   // written twice, so the last `length` inputs are contiguous
+        int writeIndex = 0;
+    };
+
+    template <bool cubic>
+    float readTables (double phase, float crossfadeStep) noexcept;
+
+    Decimator decimator;
+    bool antiAliased = true;
     std::vector<float> oldTable, newTable;
     std::vector<float> restLength;   // rest distance from each path lump to the next
     std::vector<Vec2> restDelta;     // rest offset from each path lump to the next

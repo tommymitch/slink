@@ -46,6 +46,10 @@ Slink/
 
 Stage 1 scattered each spring's force onto both ends and smoothed through variable-length CSR loops; the gather form is 1.5x faster (stage 2, `ToDo.md`).
 
+## Scan reading
+
+`ScanReader` captures the scan path into a table after each physics step, and crossfades from the previous table. It reads at 4x the sample rate with cubic interpolation, then decimates through a linear-phase low-pass at Nyquist. The filter's transition band is centred on Nyquist, so what still aliases lands above ~20 kHz at 48 kHz (~18 kHz at 44.1 kHz). Latency is 16 samples at every sample rate; the plugin reports it to the host.
+
 ## Threading (plugin)
 
 - Physics runs **on the audio thread** inside `processBlock`, at the chosen physics rate.
