@@ -54,7 +54,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     floatParam (ids::homing,    "Homing (still)",        skewedRange (0.0f, 1.0f, 0.02f),       0.0f);
     floatParam (ids::gravity,   "Gravity",               skewedRange (0.0f, 0.02f, 0.002f),     0.0f);
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { ids::drift, 1 },     "Drift (springs off)", false));
-    layout.add (std::make_unique<AudioParameterBool> (ParameterID { ids::freeEdges, 1 }, "Free edges", false));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::edges, 1 }, "Edges",
+                                                        StringArray { "Pinned", "Free", "Floating" }, 0));   // as slink::EdgeMode
 
     // Excitation
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { ids::excitation, 1 }, "Excitation",
@@ -83,7 +84,7 @@ ParameterRefs::ParameterRefs (juce::AudioProcessorValueTreeState& s)
       homing      (s.getRawParameterValue (ids::homing)),
       drift       (s.getRawParameterValue (ids::drift)),
       gravity     (s.getRawParameterValue (ids::gravity)),
-      freeEdges   (s.getRawParameterValue (ids::freeEdges)),
+      edges       (s.getRawParameterValue (ids::edges)),
       excitation  (s.getRawParameterValue (ids::excitation)),
       harmonicX   (s.getRawParameterValue (ids::harmonicX)),
       harmonicY   (s.getRawParameterValue (ids::harmonicY)),

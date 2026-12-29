@@ -7,6 +7,18 @@
 // deadline. The worst-case block matters most — a single late block is an
 // audible dropout — so p99 and max are reported alongside the mean.
 //
+// By default blocks run back-to-back on a high-priority (user-interactive QoS)
+// thread, which keeps it on a performance core at full clock: this measures what
+// the code costs. --paced runs like a host's audio thread instead: a real-time
+// (Mach time-constraint) thread, one block per block period, sleeping in
+// between. Its load is higher at small blocks and says more about the CPU's
+// power management than about the code: macOS clocks the core down while it
+// idles between blocks, until the thread is about 75% busy. (Measured at audio
+// rate, 64 samples: stage 1 and stage 2 code both ~73-75% paced, though stage 2
+// costs 1.5x less back-to-back; busy-waiting instead of sleeping gives the
+// back-to-back figure.) Use it to check that no block misses its deadline
+// (max < 100%), and the default mode to compare code.
+//
 // Results are printed as a table and appended to bench/results.csv so each
 // development stage can be compared with the last.
 
@@ -25,7 +37,15 @@
 #include <numeric>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
+
+#if defined (__APPLE__)
+ #include <mach/mach.h>
+ #include <mach/mach_time.h>
+ #include <mach/thread_policy.h>
+ #include <pthread.h>
+#endif
 
 namespace slink::bench
 {
@@ -65,6 +85,7 @@ struct Options
     std::string label = "unlabelled";
     std::string csvPath = std::string (SLINK_SOURCE_DIR) + "/bench/results.csv";
     bool writeCsv = true;
+    bool paced = false;      // --paced: real-time thread, one block per block period, as in a host
 };
 
 struct BenchResult
@@ -98,6 +119,7 @@ void printUsage()
         "  --blocks 64,128,...   audio block sizes in samples\n"
         "  --sr <hz>             sample rate (default 48000)\n"
         "  --seconds <s>         audio rendered per configuration (default 5)\n"
+        "  --paced               run like a host: real-time thread, one block per block period\n"
         "  --no-csv              don't append to results.csv\n"
         "  --list                list engines\n";
 }
@@ -120,6 +142,7 @@ bool parseArgs (int argc, char** argv, Options& o)
         else if (a == "--sr")      o.sampleRate = std::stod (next());
         else if (a == "--seconds") o.seconds = std::stod (next());
         else if (a == "--no-csv")  o.writeCsv = false;
+        else if (a == "--paced")   o.paced = true;
         else if (a == "--list")
         {
             for (auto& e : allEngines())
@@ -154,11 +177,44 @@ std::string timestamp()
     return buf;
 }
 
+/** Makes the calling thread a real-time audio thread, as Core Audio does for its
+    IO thread: it may use up to `computation` of every `period`. A thread that
+    overruns its budget for long is demoted, as it would be in a host. */
+bool makeRealtimeThread (double periodSeconds)
+{
+   #if defined (__APPLE__)
+    mach_timebase_info_data_t tb;
+    mach_timebase_info (&tb);
+    const auto toAbs = [&] (double s) { return (std::uint32_t) (s * 1.0e9 * tb.denom / tb.numer); };
+
+    thread_time_constraint_policy_data_t policy;
+    policy.period      = toAbs (periodSeconds);
+    policy.computation = toAbs (std::min (periodSeconds * 0.75, 0.05));
+    policy.constraint  = toAbs (periodSeconds);
+    policy.preemptible = 1;
+    return thread_policy_set (pthread_mach_thread_np (pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                              (thread_policy_t) &policy, THREAD_TIME_CONSTRAINT_POLICY_COUNT) == KERN_SUCCESS;
+   #else
+    juce::ignoreUnused (periodSeconds);
+    return false;
+   #endif
+}
+
 BenchResult runOne (const EngineInfo& info, const Options& o, double physicsRate, int blockSize)
 {
     using clock = std::chrono::steady_clock;
 
     juce::ScopedNoDenormals noDenormals;   // as in a real processBlock
+
+    if (o.paced)
+    {
+        static bool warned = false;
+        if (! makeRealtimeThread (blockSize / o.sampleRate) && ! warned)
+        {
+            std::printf ("WARNING: could not make the benchmark thread real-time; timings will be noisier.\n");
+            warned = true;
+        }
+    }
 
     auto engine = info.create();
     engine->prepare (o.sampleRate, physicsRate, blockSize);
@@ -176,8 +232,23 @@ BenchResult runOne (const EngineInfo& info, const Options& o, double physicsRate
     bool stable = true;
     int noteIndex = 0;
 
+    const auto blockPeriod = std::chrono::duration_cast<clock::duration> (std::chrono::duration<double> (blockSize / o.sampleRate));
+    auto nextBlock = clock::now();
+
     for (int b = 0; b < warmupBlocks + numBlocks; ++b)
     {
+        if (o.paced)
+        {
+            // Wait for the next block's deadline, as a host's callback does. If a
+            // block ran late, carry on at once (a host would have dropped out).
+            nextBlock += blockPeriod;
+            const auto now = clock::now();
+            if (nextBlock > now)
+                std::this_thread::sleep_until (nextBlock);
+            else
+                nextBlock = now;
+        }
+
         if (b % blocksPerNote == 0)
             engine->noteOn (notes[noteIndex++ % std::size (notes)], 0.8f);
 
@@ -246,6 +317,14 @@ int main (int argc, char** argv)
     if (! parseArgs (argc, argv, o))
         return 1;
 
+    if (o.paced)
+        o.label += "-paced";   // results.csv: keep paced runs apart from back-to-back ones
+
+   #if defined (__APPLE__)
+    if (! o.paced)
+        pthread_set_qos_class_self_np (QOS_CLASS_USER_INTERACTIVE, 0);   // performance cores, at least
+   #endif
+
    #if ! defined (NDEBUG)
     std::cout << "WARNING: this is a debug build — timings are meaningless. Build with --config Release.\n\n";
    #endif
@@ -263,7 +342,9 @@ int main (int argc, char** argv)
 
     std::printf ("Slink benchmark  —  %s  —  sample rate %.0f Hz, %.1f s per config, label \"%s\"\n",
                  juce::SystemStats::getCpuModel().toRawUTF8(), o.sampleRate, o.seconds, o.label.c_str());
-    std::printf ("Load = callback time as %% of the real-time budget (block / sample rate). Keep max well under 100%%.\n\n");
+    std::printf ("Load = callback time as %% of the real-time budget (block / sample rate). Keep max well under 100%%.\n");
+    std::printf ("%s\n\n", o.paced ? "Paced (--paced): real-time thread, one block per block period, as in a host. Includes CPU clock-down between blocks."
+                                    : "Back-to-back on a high-priority thread: code cost at full clock (use --paced for host-like timing).");
     std::printf ("%-16s %10s %6s %10s %10s %10s %10s %9s %9s %9s %7s\n",
                  "engine", "physics Hz", "block", "budget us", "mean us", "p99 us", "max us", "mean", "p99", "max", "stable");
 

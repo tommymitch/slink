@@ -14,6 +14,15 @@ enum class Excitation
     strike    // raised-cosine bump at a point (strikeX, strikeY)
 };
 
+/** What holds the mesh's edges: the lumps its builder constrained (the
+    spider-cross's rim and hub). */
+enum class EdgeMode
+{
+    pinned,    // fixed in place
+    free,      // let go: the springs pull the mesh in on itself
+    floating   // let go, but the pins' pull stays: the mesh keeps its shape and the edges can move
+};
+
 /** One playable instance of a mesh: physics state, scan reader, oscillator and
     output filter. This is what a plugin's processBlock (or the benchmark) runs.
 
@@ -43,10 +52,11 @@ public:
     /** Changes the scan pitch without hitting the mesh (e.g. legato fall-back). */
     void setPitch (int noteNumber) noexcept;
 
-    /** Unpins the mesh's pinned edges (true), or pins them again at their rest
-        positions (false; the jump back excites the mesh). Kept across reset(). */
-    void setFreeEdges (bool shouldBeFree) noexcept;
-    bool getFreeEdges() const noexcept { return freeEdges; }
+    /** Pins or lets go of the mesh's edges. Pinning puts them back at their rest
+        positions (the jump back excites the mesh); going from free to floating
+        pushes a collapsed mesh open again. Kept across reset(). */
+    void setEdgeMode (EdgeMode mode) noexcept;
+    EdgeMode getEdgeMode() const noexcept { return edgeMode; }
 
     void setScanMode (ScanMode m) noexcept { scan.setMode (m); }
 
@@ -75,7 +85,8 @@ public:
     void clearForceField() noexcept { fieldActive = false; }
     bool hasForceField() const noexcept { return fieldActive; }
 
-    /** Renders mono audio. */
+    /** Renders mono audio. If the mesh or the output filter has gone non-finite
+        by the end, outputs silence instead and puts the mesh back at rest. */
     void render (float* output, int numSamples) noexcept;
 
     float velocitySensitivity = 0.5f;   // as the reference model's "Velocity" default
@@ -90,7 +101,10 @@ public:
     const State& getState() const noexcept { return state; }
     State& getState() noexcept { return state; }
 
-    /** For tests: override the crossfade increment chosen by prepare(). */
+    /** How far the output lags the mesh and the notes (anti-aliasing filter). */
+    int latencySamples() const noexcept { return scan.latencySamples(); }
+
+    /** For tests: raw reading, or overriding the crossfade increment chosen by prepare(). */
     ScanReader& getScanReader() noexcept { return scan; }
 
 private:
@@ -111,12 +125,15 @@ private:
     HighPass highPass;
     Random random;
 
-    bool freeEdges = false;
-    void applyFreeEdges() noexcept;
+    bool isFinite() const noexcept;
+
+    EdgeMode edgeMode = EdgeMode::pinned;
+    void applyEdgeMode() noexcept;
 
     // Touch grab: sized for every lump at construction, so grabbing never allocates.
     std::vector<std::uint32_t> grabLump;
-    std::vector<float> grabWeight, grabStartX, grabStartY;
+    std::vector<float> grabWeight;
+    std::vector<Vec2> grabStart;                // displacement when grabbed
     std::uint32_t numGrabbed = 0;
     float grabTargetX = 0, grabTargetY = 0;     // requested offset
     float grabOffsetX = 0, grabOffsetY = 0;     // smoothed offset, applied per step

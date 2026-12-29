@@ -14,10 +14,13 @@ MeshView::MeshView (const Topology& t, MeshSnapshot& s)
 
     if (topology.numLumps > 0)
     {
-        minX = *std::min_element (topology.restX.begin(), topology.restX.end());
-        maxX = *std::max_element (topology.restX.begin(), topology.restX.end());
-        minY = *std::min_element (topology.restY.begin(), topology.restY.end());
-        maxY = *std::max_element (topology.restY.begin(), topology.restY.end());
+        minX = maxX = topology.rest[0].x;
+        minY = maxY = topology.rest[0].y;
+        for (const auto& r : topology.rest)
+        {
+            minX = std::min (minX, r.x);  maxX = std::max (maxX, r.x);
+            minY = std::min (minY, r.y);  maxY = std::max (maxY, r.y);
+        }
     }
 
     setOpaque (true);
@@ -56,14 +59,13 @@ void MeshView::setTouchMode (TouchMode mode)
 
 juce::Point<float> MeshView::displayed (std::uint32_t i) const noexcept
 {
-    const auto& rx = topology.restX;
-    const auto& ry = topology.restY;
+    const auto rest = topology.rest[i];
     if (! snapshot.hasData())
-        return toScreen (rx[i], ry[i]);
+        return toScreen (rest.x, rest.y);
 
-    const auto& frame = snapshot.latest();
+    const auto d = snapshot.latest().disp[i];
     const float e = exaggeration;
-    return toScreen (rx[i] + e * (frame.x[i] - rx[i]), ry[i] + e * (frame.y[i] - ry[i]));
+    return toScreen (rest.x + e * d.x, rest.y + e * d.y);
 }
 
 std::optional<std::uint32_t> MeshView::nearestLump (juce::Point<float> screen) const noexcept

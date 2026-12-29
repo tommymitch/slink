@@ -44,23 +44,25 @@ So each later stage can be judged by ear as well as by benchmark numbers.
 - [x] Homing ("still"), now a continuous control. **Changed:** homing is a critically damped spring to home (a force) rather than the reference model's position blend. The blend left a constant velocity that never decayed wherever springs or gravity held a lump away from home: it was heard in speed scan mode and kicked the mesh when homing was switched off. It is now also identical in both time modes at every rate.
 - [x] Drift (springs off)
 - [x] Gravity (downwards, amount). The reference model's gravity button did nothing: the line that set the gravity vector was commented out.
-- [x] Free edges: unpins the rim and hub; re-pinning puts them back at rest (the jump back excites the mesh). Kept across reset.
+- [x] Edges: **Pinned**, **Free** (unpins the rim and hub, so the mesh collapses) or **Floating** (unpins them but keeps the pins' pull, so the mesh keeps its shape). Re-pinning puts them back at rest (the jump back excites the mesh). Kept across reset. A radio group in the editor.
 - [x] Reset mesh button (editor -> audio thread; now through the command queue)
 - [x] Excitation: noise (scan ring, as before), sine (whole-mesh spatial harmonic with x/y harmonic numbers; additive, where the reference model set positions absolutely) or strike (raised-cosine bump at a point). Level-matched to noise (sine x0.8, strike x2).
 - [x] Scan mode: displacement, speed, spring stretch, y position. Level-matched to displacement with noise hits (x0.25, x0.42, x0.47). Sine excitation read as spring stretch stays ~25 dB quieter: a smooth shape barely stretches the ring.
 - [x] Stability: 960-case sweep (both modes, 60 Hz/1 kHz/48 kHz, k 0.8 and max, smoothing 0/0.01, gravity, homing, free/pinned, all excitations). All pinned cases decay under heavy damping. Free-edge cases are bounded (energy ratio <= 1.23, nothing diverges) but don't fully decay, see next item.
 - [ ] **Smoothing is still a position blend**, the same flaw homing had. When a mesh is held away from its rest shape (freed edges collapsing it into a knot, or gravity sag), smoothing fights the springs and leaves a small constant velocity: ~3e-5 with gravity (about -100 dB in speed mode, inaudible), larger in a collapsed free mesh. Fix: make smoothing a force (a Laplacian damper), which changes the parity sound, so decide by ear.
-- [ ] Free edges collapse the spider-cross: its spokes and diagonals are zero-rest-length springs, so without the rim pinned they pull everything to the centre. Consider rest-length spokes for free-edge meshes, or treat this as part of the new-shapes work.
+- [ ] Free edges collapse the spider-cross: its spokes and diagonals are zero-rest-length springs, so without the rim pinned they pull everything to the centre. Consider rest-length spokes for free-edge meshes, or treat this as part of the new-shapes work. (The Floating edge mode avoids the collapse. A `minCompression` cap of 0.3 was tried on the collapsed mesh and dropped: it often keeps churning after notes, or settles into a droning off-centre knot.)
+- [x] **Mesh gained energy with smoothing at 0** (all edge modes, pinned too, after hard hits near the k limit). Not caused by crushed springs: `minCompression` made no difference, lower k did. Fixed with a little friction between neighbouring lumps (`StepParams::neighbourDamping`, 0.005 per step at the k limit), which fades out by the default smoothing, so the default sound is unchanged. Maximum-velocity hits at 1 kHz now fall to 1% of their energy in 4-10 s (8 hits per case); 0.003 left 2 free-edge hits in 8 ringing for ever.
+- [ ] **Hard hits can still ring on at the default k = 0.8 and smoothing 0.01** (legacy, 1 kHz, maximum velocity and sensitivity): Free never settles (0 of 8 hits within 60 s; the same at smoothing 0.006 at the k limit), Pinned only sometimes (4 of 8), Floating does (10-23 s). Neighbour damping of 0.01 settled the one Free hit tried, 0.003 didn't. It would change the default sound, so decide by ear.
 - [ ] Not exposed: speed (just 1/sqrt(mass)), syrup (a friction preset), asymmetry (needs per-lump/per-spring arrays and a worst-case guard), the remaining touch modes and custom scan paths (stage 4; the command queue they needed is in).
 
 ### Stage 2: optimise
-- [ ] Run the benchmark loop at real-time / audio-thread priority (macOS QoS), so OS scheduling outliers don't mask real worst-case changes (one 48 kHz run showed a single 155% block with a normal 49% p99)
-- [ ] Profile (Instruments / `perf`-style sampling) to find the real hotspots
-- [ ] Spring ordering for cache locality
-- [ ] SIMD: batch springs by graph colouring so no batch shares a lump, if profiling says it's worth it
-- [ ] Goal: **audio-rate physics at 64-sample blocks with max load < 50%**
-- [ ] Benchmark and record each change
-- [ ] **Float precision floor at audio rate (time-scaled):** each step moves a lump by ~4e-8, below float resolution for a coordinate near 0.5 (~6e-8), so motion never fully settles and leaves a tiny limit cycle (residual speed ~6.5e-5 at default stiffness, ~2e-3 at the guard maximum; displacement ~1e-7, about -140 dB, inaudible). Storing displacement from rest instead of absolute position would fix it (and improve precision generally); fold into the layout work.
+- [x] **Benchmark at high priority:** blocks now run back-to-back on a user-interactive QoS thread (performance core, full clock), which removed the OS outliers (audio-rate max 107% → 31% for the same stage 1 code). `--paced` runs like a host instead: a real-time (Mach time-constraint) thread, one block per block period. Paced load says more about power management than code: macOS clocks the core down between blocks until the thread is ~75% busy, so stage 1 and stage 2 code both read ~73-75% paced at 64 samples, though stage 2 costs 1.5x less (busy-waiting instead of sleeping gives the back-to-back figure). Use `--paced` to check for missed deadlines (max < 100%), the default to compare code. Paced runs are labelled `<label>-paced` in `results.csv`. (A time-constraint thread that runs flat out is throttled hard, so it is only used paced.)
+- [x] **Profile:** per-phase timing of `step()` (stage 1): linear springs 37%, smoothing 33%, non-linear springs 23%, integrate 6%. The scatter-adds and the variable-length CSR smoothing loop dominated.
+- [x] **Gather layout** (replaces "spring ordering" and "SIMD by graph colouring"): each lump gathers its own forces from a fixed-width neighbour row (`uint16` indices, non-linear slots first, unused slots point at the lump itself), with interleaved `Vec2` state (one load per neighbour). Three loops: gather springs → integrate (vectorises) → smooth (gather + apply). Plain C++: no intrinsics, no compiler extensions (vector types were no faster). Prototypes, same process, interleaved: column tables 1.36x; interleaved xy + row 2.0x; + displacement storage 1.75x. Per-lump data is ~6 KB, all in L1, so lump/spring ordering doesn't matter.
+- [x] **Goal met: audio-rate physics at 64-sample blocks, max 31.6%** (mean 25.1%, p99 27.6%; stage 1: 42.4% / 48.6% / 54-122%).
+- [x] **Float precision floor fixed:** positions are stored as displacement from rest (`State::disp`), so small motion keeps full float resolution. `balanceRestShape()` makes the settled shape an exact float equilibrium (it was ~4e-8 off after rounding to float). Residual after a hit at audio rate: time-scaled decays exponentially with no floor seen (< 1e-12 at 20 s; was a limit cycle at speed ~6.5e-5); legacy settles to speed ~1e-8, displacement ~4e-9 (about -170 dB), the rounding floor of the per-spring force. An exact "change from rest" spring formula removed even that, but cost 70% of the step time (long divide/sqrt chain per spring), so it was dropped. Test: `settles below the float floor`.
+- [x] Gather step checked against a double-precision scatter reference (spider-cross settled and built, and a grid mesh that takes the generic row-width path; homing, gravity, smoothing on) and the local parity test (gentle hit now 90 dB signal-to-error, was 79 dB).
+- [ ] Possible further gains if needed: the smoothing pass (~30% of the step) could be folded into the spring gather if smoothing becomes a force (stage 1c item), since both read the same neighbours; `minCompression` could be compiled out when off.
 
 ### Stage 3: Slink plugin (builds on the 1b target)
 - [x] Physics rate derived from the host sample rate (fixed rates, or "audio rate" = the host's rate)
@@ -68,15 +70,16 @@ So each later stage can be judged by ear as well as by benchmark numbers.
 - [x] Parameters: physics rate, integrator, spring, mass, friction, smoothing, homing ("still"), drift, gravity, velocity sensitivity (speed left out, see stage 1c)
 - [x] Correct MIDI handling: iterate all events sample-accurately, note-off with last-note priority, all-sound-off resets
 - [x] GUI → audio command FIFO: `plugin/Source/CommandQueue.h` (grab, drag, release, reset; lock-free, fixed size, drags dropped when it's half full so grab/release always fit). The audio → GUI position snapshot is `plugin/Source/MeshSnapshot.h`
+- [x] Output protection: a soft clipper after the gain (`slink/SoftClip.h`), untouched below 0.7, never past full scale. Normal notes at the default gain peak around 0.4.
 - [ ] Benchmark the real `processBlock` (via the plugin's processor in `slink_bench`)
-- [ ] Validate with pluginval (not installed yet)
+- [x] Validate with pluginval: 1.0.4 passes at strictness 5 and 10 (VST3). Steinberg's own VST3 validator, which pluginval can call, has not been run.
 
 ### Stage 4: editor and interaction
 - [x] Mesh view drawn from the snapshot (plain JUCE graphics; the GPU renderer is in the backlog)
 - [x] Touch: grab and drag. Click near the mesh to grab a patch (radius = "Grab size", raised-cosine falloff) and drag it; releasing plucks the mesh, a fast drag flings it. Grabbed lumps are held kinematically (masks only: constraints and homes are untouched), the drag is smoothed over 5 ms so block-rate updates don't click, and release hands over the drag velocity. Drags are divided by the view exaggeration, so the grabbed lump stays under the mouse. Tested in both time modes at 60 Hz, 1 kHz and 48 kHz; no cost when not grabbing.
 - [x] Touch mode selector: Grab / Push / Pull, sharing the touch size. Push / pull is a radial force field (raised-cosine falloff, per unit mass like gravity) that is on while the mouse is down and follows a drag, so you can stir the mesh. Its centre is softened so the field's own stiffness stays inside the integrator's stable range (only limits strong pulls at low physics rates / legacy mode). Strength 0.001-1 (default 0.1): pull at 0.3 is about as loud as a full-velocity note, push about 5x quieter. Stability: 960-case sweep (both modes, 30 Hz-48 kHz, k 0.8 and guard max, m 0.1/1, strength to 3, radius 0.005-0.2, stirred for 1 s then released): all finite and all decay under heavy damping down to the float floor (stage 2 item).
 - [ ] Touch modes still to do: stick/unstick (pin lumps where they are), paint a spatial harmonic
-- [x] Toggles: free edges, gravity, drift (as parameters)
+- [x] Toggles: gravity, drift (as parameters); edges as a three-way radio group
 - [ ] Animate toggle (pause the display), if still wanted
 
 ## Backlog (later, not scheduled)
@@ -88,8 +91,7 @@ So each later stage can be judged by ear as well as by benchmark numbers.
 - [ ] Polyphony: several `State`s sharing one `Topology`
 - [ ] New mesh shapes, plus ports of the legacy ones (square-cross, line, grounded line, triangle, holed spider, droplet with pressure)
 - [ ] Other scan modes: speed, spring force, y-position
-- [ ] **Anti-aliased scan reading** (to discuss): the scan path is read as a raw linearly interpolated wavetable, so it aliases. Options: oversampling + decimation filter, mipmapped (band-limited) tables rebuilt per physics frame, or band-limited interpolation. Must stay cheap enough for audio-rate physics, where the table changes every sample.
-- [ ] Cubic interpolation for scan reading (may be folded into the anti-aliasing work)
+- [x] **Anti-aliased scan reading:** the table is read at 4x the sample rate with cubic interpolation, then filtered and decimated (129-tap linear phase, 16 samples of latency, reported to the host). Non-harmonic energy below 20 kHz on a still mesh, C4 / C5 / C6 / C7: raw -33 / -24 / -12 / -3 dB, now -91 / -82 / -65 / -44 dB, for ~2 µs per 64-sample block. Least effective in legacy mode at audio rate (about -36 to -39 dB), where the mesh itself moves very fast. `ScanReader::setAntiAliased (false)` gives the raw reading (used by the parity test).
 - [ ] Windows build check
 
 ## Benchmarking
@@ -100,7 +102,9 @@ cmake --build build --target slink_bench
 build/bench/slink_bench_artefacts/Release/slink_bench --label "stageN-what-changed"
 ```
 
-Options: `--engines`, `--rates 60,1000,4000,48000`, `--blocks 64,128,256,512`, `--seconds`, `--no-csv`, `--list`.
+Options: `--engines`, `--rates 60,1000,4000,48000`, `--blocks 64,128,256,512`, `--seconds`, `--paced`, `--no-csv`, `--list`.
+
+By default blocks run back-to-back on a high-priority thread, which measures what the code costs. `--paced` runs like a host's audio thread (real-time, one block per block period); its load mostly reflects CPU clock-down between blocks, so use it to check for missed deadlines rather than to compare code.
 Every run appends to `bench/results.csv` with a timestamp, label and git commit.
 
 **Load** is the callback time as a percentage of the real-time budget (block size ÷ sample rate; 1333 µs for 64 samples at 48 kHz).
@@ -122,3 +126,8 @@ The **max** column matters most, because one late block is an audible dropout. I
 | 1c | slink-core | 48 kHz (audio rate) | 64 | 42.4% | 48.6% | 70.1% | Homing force in the integrate loop: +2% until specialised (loop compiled with/without homing); now back to stage 1 cost. Max is a single OS outlier (time-scaled 57.4%) |
 | 4 | slink-core | 48 kHz (audio rate) | 64 | 41.3% | 47.6% | 121.7% | Touch grab (one branch per step when not grabbing): no change in cost. Max is OS jitter on a loaded machine (load average 5.6; time-scaled 108.9%) |
 | 4 | slink-core | 48 kHz (audio rate) | 64 | 42.9% | 48.3% | 56.0% | Touch force field (another branch per step when off): within noise (load average 7) |
+| 2 | slink-core | 60 Hz | 64 | 0.12% | 0.87% | 1.14% | Back-to-back on a high-priority thread from here on |
+| 2 | slink-core | 1 kHz | 64 | 0.65% | 1.04% | 1.55% | |
+| 2 | slink-core | 4 kHz | 64 | 2.12% | 2.65% | 3.20% | |
+| 2 | slink-core | 48 kHz (audio rate) | 64 | **25.1%** | 27.6% | 31.6% | **Goal met.** Gathered neighbour rows, interleaved `Vec2`, displacement storage: ~5.2 µs per step (1.5x faster). Time-scaled the same. Stage 1 code on the same thread: 37.9% / 43.7% / 107% |
+| 2 | slink-core | 48 kHz (audio rate) | 64 | 60-73% | 74-89% | 75-97% | `--paced` (host-like). Stage 1 code: 73-75% / 83-108% / 84-122%. Dominated by CPU clock-down between blocks (see stage 2) |

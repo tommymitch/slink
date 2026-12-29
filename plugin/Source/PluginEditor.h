@@ -2,6 +2,8 @@
 
 #include <juce_audio_utils/juce_audio_utils.h>
 
+#include <array>
+
 #include "MeshView.h"
 #include "PluginProcessor.h"
 
@@ -34,6 +36,9 @@ private:
     juce::Label touchSizeLabel;
     juce::Slider strength;
     juce::Label strengthLabel;
+    juce::Label edgesLabel;
+    std::array<juce::TextButton, 3> edgeButtons;   // radio group, in slink::EdgeMode order
+    juce::ParameterAttachment edgesAttachment;
     juce::TextButton resetButton { "Reset mesh" };
     juce::GenericAudioProcessorEditor generic;
     juce::Label status;

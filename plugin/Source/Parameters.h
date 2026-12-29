@@ -20,7 +20,7 @@ namespace ids
     inline constexpr const char* homing      = "homing";
     inline constexpr const char* drift       = "drift";
     inline constexpr const char* gravity     = "gravity";
-    inline constexpr const char* freeEdges   = "freeEdges";
+    inline constexpr const char* edges       = "freeEdges";   // was an on/off switch: its saved 0 / 1 load as Pinned / Free
     inline constexpr const char* excitation  = "excitation";
     inline constexpr const char* harmonicX   = "harmonicX";
     inline constexpr const char* harmonicY   = "harmonicY";
@@ -51,7 +51,7 @@ struct ParameterRefs
     std::atomic<float>* homing;
     std::atomic<float>* drift;
     std::atomic<float>* gravity;
-    std::atomic<float>* freeEdges;
+    std::atomic<float>* edges;
     std::atomic<float>* excitation;
     std::atomic<float>* harmonicX;
     std::atomic<float>* harmonicY;

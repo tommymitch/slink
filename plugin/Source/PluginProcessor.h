@@ -7,9 +7,11 @@
 #include "MeshSnapshot.h"
 #include "Parameters.h"
 #include "slink/MeshBuilders.h"
+#include "slink/SoftClip.h"
 #include "slink/Voice.h"
 
 #include <array>
+#include <limits>
 
 namespace slink::plugin
 {
@@ -38,7 +40,8 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 0.0; }
+    /** The mesh rings on after note-off, for minutes at light damping. */
+    double getTailLengthSeconds() const override { return std::numeric_limits<double>::infinity(); }
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }

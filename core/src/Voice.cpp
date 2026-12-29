@@ -26,8 +26,7 @@ Voice::Voice (Topology t) : topology (std::move (t))
 {
     grabLump.assign (topology.numLumps, 0);
     grabWeight.assign (topology.numLumps, 0.0f);
-    grabStartX.assign (topology.numLumps, 0.0f);
-    grabStartY.assign (topology.numLumps, 0.0f);
+    grabStart.assign (topology.numLumps, {});
 
     initState (topology, state);
     scan.prepare (topology);
@@ -75,7 +74,7 @@ void Voice::reset() noexcept
     numGrabbed = 0;                 // resetState() rebuilds the masks the grab changed
     fieldActive = false;
     resetState (topology, state);
-    applyFreeEdges();
+    applyEdgeMode();
     scan.reset();
     highPass.reset();
     stepPhase = 0.0;
@@ -105,8 +104,8 @@ void Voice::noteOn (int noteNumber, float velocity) noexcept
             for (std::uint32_t i = 0; i < topology.numLumps; ++i)
             {
                 const float m = state.filterMask[i];   // free lumps only
-                state.y[i] += m * a  * std::sin (wx * topology.restX[i]);
-                state.x[i] += m * ax * std::sin (wy * topology.restY[i]);
+                state.disp[i].y += m * a  * std::sin (wx * topology.rest[i].x);
+                state.disp[i].x += m * ax * std::sin (wy * topology.rest[i].y);
             }
             break;
         }
@@ -117,49 +116,49 @@ void Voice::noteOn (int noteNumber, float velocity) noexcept
             const float r = std::max (strikeRadius, 1.0e-3f);
             for (std::uint32_t i = 0; i < topology.numLumps; ++i)
             {
-                const float d = std::hypot (state.x[i] - strikeX, state.y[i] - strikeY);
+                const Vec2 p = position (topology, state, i);
+                const float d = std::hypot (p.x - strikeX, p.y - strikeY);
                 if (d < r)
-                    state.y[i] += state.filterMask[i] * a * 0.5f * (1.0f + std::cos (std::numbers::pi_v<float> * d / r));
+                    state.disp[i].y += state.filterMask[i] * a * 0.5f * (1.0f + std::cos (std::numbers::pi_v<float> * d / r));
             }
             break;
         }
     }
 }
 
-void Voice::setFreeEdges (bool shouldBeFree) noexcept
+void Voice::setEdgeMode (EdgeMode mode) noexcept
 {
-    if (shouldBeFree == freeEdges)
+    if (mode == edgeMode)
         return;
 
     release();   // the grabbed set may include edge lumps whose constraint is about to change
-    freeEdges = shouldBeFree;
+    edgeMode = mode;
 
-    if (! freeEdges)
+    if (edgeMode == EdgeMode::pinned)
     {
         // Put the edge lumps back where they belong before pinning them there.
         for (std::uint32_t i = 0; i < topology.numLumps; ++i)
             if (topology.defaultConstraints[i] != Constraint::free)
             {
-                state.x[i] = topology.restX[i];
-                state.y[i] = topology.restY[i];
-                state.vx[i] = state.vy[i] = 0.0f;
+                state.disp[i] = {};
+                state.vel[i] = {};
             }
     }
 
-    applyFreeEdges();
+    applyEdgeMode();
 }
 
-void Voice::applyFreeEdges() noexcept
+void Voice::applyEdgeMode() noexcept
 {
+    state.holdTension = edgeMode == EdgeMode::floating;
     for (std::uint32_t i = 0; i < topology.numLumps; ++i)
     {
         if (topology.defaultConstraints[i] == Constraint::free)
             continue;
-        if (freeEdges)
+        if (edgeMode != EdgeMode::pinned)
         {
             setConstraint (state, i, Constraint::free);
-            state.homeX[i] = topology.restX[i];   // displacement still measured from rest
-            state.homeY[i] = topology.restY[i];
+            state.homeDisp[i] = {};   // displacement still measured from rest
         }
         else
         {
@@ -174,7 +173,7 @@ void Voice::grab (std::uint32_t centre, float radius) noexcept
     if (centre >= topology.numLumps)
         return;
 
-    const float cx = state.x[centre], cy = state.y[centre];
+    const Vec2 c = position (topology, state, centre);
     const float r = std::max (radius, 1.0e-6f);
     std::uint32_t count = 0;
 
@@ -182,7 +181,8 @@ void Voice::grab (std::uint32_t centre, float radius) noexcept
     {
         if (state.constraint[i] != Constraint::free)
             continue;
-        const float d = std::hypot (state.x[i] - cx, state.y[i] - cy);
+        const Vec2 p = position (topology, state, i);
+        const float d = std::hypot (p.x - c.x, p.y - c.y);
         if (d >= r)
             continue;
         const float w = 0.5f * (1.0f + std::cos (std::numbers::pi_v<float> * d / r));
@@ -191,15 +191,14 @@ void Voice::grab (std::uint32_t centre, float radius) noexcept
 
         grabLump[count] = i;
         grabWeight[count] = w;
-        grabStartX[count] = state.x[i];
-        grabStartY[count] = state.y[i];
+        grabStart[count] = state.disp[i];
         ++count;
 
         // Held by applyGrab(), not integrated; skipped by homing and smoothing.
         // (Only the masks change: the constraint stays free and home stays put.)
         state.moveMask[i] = 0.0f;
         state.filterMask[i] = 0.0f;
-        state.vx[i] = state.vy[i] = 0.0f;
+        state.vel[i] = {};
     }
 
     numGrabbed = count;
@@ -226,8 +225,7 @@ void Voice::release() noexcept
     {
         const auto i = grabLump[k];
         setConstraint (state, i, state.constraint[i]);   // restores the masks (free: home unchanged)
-        state.vx[i] = grabWeight[k] * vx;
-        state.vy[i] = grabWeight[k] * vy;
+        state.vel[i] = grabWeight[k] * Vec2 { vx, vy };
     }
 
     numGrabbed = 0;
@@ -245,8 +243,9 @@ void Voice::applyGrab() noexcept
         const auto i = grabLump[k];
         const float w = grabWeight[k];
         // Inside the walls, or step()'s wall reflection would fight the hold.
-        state.x[i] = std::clamp (grabStartX[k] + w * grabOffsetX, 0.0f, 1.0f);
-        state.y[i] = std::clamp (grabStartY[k] + w * grabOffsetY, 0.0f, 1.0f);
+        const Vec2 rest = topology.rest[i];
+        const Vec2 target = rest + grabStart[k] + w * Vec2 { grabOffsetX, grabOffsetY };
+        state.disp[i] = Vec2 { std::clamp (target.x, 0.0f, 1.0f), std::clamp (target.y, 0.0f, 1.0f) } - rest;
     }
 }
 
@@ -278,15 +277,13 @@ void Voice::applyForceField() noexcept
 
     for (std::uint32_t i = 0; i < topology.numLumps; ++i)
     {
-        const float dx = state.x[i] - fieldX, dy = state.y[i] - fieldY;
-        const float d2 = dx * dx + dy * dy;
+        const Vec2 d = position (topology, state, i) - Vec2 { fieldX, fieldY };
+        const float d2 = dot (d, d);
         if (d2 >= r * r)
             continue;
-        const float d = std::sqrt (d2);
-        const float w = 0.5f * (1.0f + std::cos (std::numbers::pi_v<float> * d / r));
+        const float w = 0.5f * (1.0f + std::cos (std::numbers::pi_v<float> * std::sqrt (d2) / r));
         const float g = kick * w * state.filterMask[i] / std::sqrt (d2 + soft2);   // free lumps only
-        state.vx[i] += g * dx * state.accelMaskX[i];
-        state.vy[i] += g * dy * state.accelMaskY[i];
+        state.vel[i] += g * d * state.accelMask[i];
     }
 }
 
@@ -307,12 +304,28 @@ void Voice::render (float* output, int numSamples) noexcept
             scan.capture (topology, state);
         }
 
-        output[i] = highPass.process (scan.read (phase)) * volume;
+        output[i] = highPass.process (scan.read (phase, phaseIncrement)) * volume;
 
         phase += phaseIncrement;
         if (phase >= 1.0)
             phase -= 1.0;
     }
+
+    // A NaN never leaves the mesh or the filter by itself: start again from rest.
+    if (! isFinite())
+    {
+        reset();
+        std::fill (output, output + std::max (numSamples, 0), 0.0f);
+    }
+}
+
+bool Voice::isFinite() const noexcept
+{
+    // x * 0 is 0 for any finite x, and NaN for infinities and NaNs.
+    Vec2 sum {};
+    for (std::uint32_t i = 0; i < topology.numLumps; ++i)
+        sum += 0.0f * state.disp[i] + 0.0f * state.vel[i];
+    return sum.x + sum.y == 0.0f && std::isfinite (highPass.y1) && std::isfinite (highPass.y2);
 }
 
 void Voice::HighPass::setup (double sr, double cutoffHz) noexcept

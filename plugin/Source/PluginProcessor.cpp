@@ -9,6 +9,7 @@ SlinkProcessor::SlinkProcessor()
       state (*this, nullptr, "SlinkParameters", createParameterLayout()),
       params (state)
 {
+    setLatencySamples (voice.latencySamples());   // fixed, so hosts can ask before prepareToPlay()
 }
 
 bool SlinkProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -42,11 +43,7 @@ void SlinkProcessor::applyParameters (bool force) noexcept
     }
 
     const auto p = params.coreParams();
-    using juce::exactlyEqual;
-    if (force || ! exactlyEqual (p.springConstant, lastParams.springConstant) || ! exactlyEqual (p.mass, lastParams.mass)
-              || ! exactlyEqual (p.friction, lastParams.friction) || ! exactlyEqual (p.smoothing, lastParams.smoothing)
-              || ! exactlyEqual (p.homing, lastParams.homing) || ! exactlyEqual (p.gravityY, lastParams.gravityY)
-              || p.springsOn != lastParams.springsOn || p.integrator != lastParams.integrator)
+    if (force || p != lastParams)
     {
         voice.setParams (p);
         lastParams = p;
@@ -54,7 +51,7 @@ void SlinkProcessor::applyParameters (bool force) noexcept
 
     voice.velocitySensitivity = params.velocity->load();
 
-    voice.setFreeEdges (params.freeEdges->load() >= 0.5f);
+    voice.setEdgeMode ((slink::EdgeMode) std::clamp ((int) params.edges->load(), 0, 2));
     voice.excitation = (slink::Excitation) std::clamp ((int) params.excitation->load(), 0, 2);
     voice.harmonicX  = (int) params.harmonicX->load();
     voice.harmonicY  = (int) params.harmonicY->load();
@@ -103,7 +100,7 @@ void SlinkProcessor::handleMidi (const juce::MidiMessage& m) noexcept
     {
         numHeld = 0;
     }
-    else if (m.isAllSoundOff() || m.isResetAllControllers())
+    else if (m.isAllSoundOff())
     {
         numHeld = 0;
         voice.reset();
@@ -157,12 +154,15 @@ void SlinkProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     gain.setTargetValue (juce::Decibels::decibelsToGain (params.gain->load()));
     gain.applyGain (out, numSamples);
 
+    // The gain goes up to +36 dB: never send more than full scale to the speakers.
+    for (int i = 0; i < numSamples; ++i)
+        out[i] = slink::softClip (out[i]);
+
     for (int ch = 1; ch < buffer.getNumChannels(); ++ch)
         buffer.copyFrom (ch, 0, buffer, 0, 0, numSamples);
 
-    // Latest positions for the mesh view (~6 KB copy per block).
-    const auto& meshState = voice.getState();
-    snapshot.publish (meshState.x.data(), meshState.y.data());
+    // Latest displacements for the mesh view (~6 KB copy per block).
+    snapshot.publish (voice.getState().disp.data());
 }
 
 juce::AudioProcessorEditor* SlinkProcessor::createEditor()

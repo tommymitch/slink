@@ -7,6 +7,10 @@ SlinkEditor::SlinkEditor (SlinkProcessor& p)
     : AudioProcessorEditor (p),
       slinkProcessor (p),
       meshView (p.getTopology(), p.getSnapshot()),
+      edgesAttachment (*p.getState().getParameter (ids::edges), [this] (float value)
+      {
+          edgeButtons[(size_t) std::clamp ((int) std::lround (value), 0, 2)].setToggleState (true, juce::dontSendNotification);
+      }),
       generic (p),
       keyboard (p.getKeyboardState(), juce::MidiKeyboardComponent::horizontalKeyboard)
 {
@@ -77,6 +81,32 @@ SlinkEditor::SlinkEditor (SlinkProcessor& p)
 
     touchMode.setSelectedItemIndex (0, juce::sendNotificationSync);   // after strength exists: onChange sets its enablement
 
+    edgesLabel.setText ("Edges", juce::dontSendNotification);
+    edgesLabel.setFont (juce::FontOptions (13.0f));
+    addAndMakeVisible (edgesLabel);
+
+    const char* edgeNames[] = { "Pinned", "Free", "Floating" };
+    const char* edgeTips[] = { "The rim and hub are fixed in place",
+                               "The rim and hub are let go: the mesh collapses into the centre and churns",
+                               "The rim and hub are let go but the tension stays: the mesh keeps its shape and its edges ring" };
+    for (size_t i = 0; i < edgeButtons.size(); ++i)
+    {
+        auto& b = edgeButtons[i];
+        b.setButtonText (edgeNames[i]);
+        b.setTooltip (edgeTips[i]);
+        b.setClickingTogglesState (true);
+        b.setRadioGroupId (1);
+        b.setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0)
+                             | (i + 1 < edgeButtons.size() ? juce::Button::ConnectedOnRight : 0));
+        b.onClick = [this, i]
+        {
+            if (edgeButtons[i].getToggleState())
+                edgesAttachment.setValueAsCompleteGesture ((float) i);
+        };
+        addAndMakeVisible (b);
+    }
+    edgesAttachment.sendInitialUpdate();
+
     resetButton.onClick = [this] { slinkProcessor.requestReset(); };
     addAndMakeVisible (resetButton);
 
@@ -116,6 +146,7 @@ void SlinkEditor::resized()
     auto touchRow = left.removeFromBottom (28).reduced (8, 3);
     auto strengthRow = left.removeFromBottom (28).reduced (8, 3);
     auto viewRow = left.removeFromBottom (28).reduced (8, 3);
+    auto edgesRow = left.removeFromBottom (28).reduced (8, 3);
     resetButton.setBounds (touchRow.removeFromRight (100));
     touchRow.removeFromRight (8);
     touchMode.setBounds (touchRow.removeFromLeft (90));
@@ -128,6 +159,11 @@ void SlinkEditor::resized()
     viewRow.removeFromRight (108);
     exaggerationLabel.setBounds (viewRow.removeFromLeft (120));
     exaggeration.setBounds (viewRow);
+    edgesRow.removeFromRight (108);
+    edgesLabel.setBounds (edgesRow.removeFromLeft (120));
+    const int edgeWidth = edgesRow.getWidth() / (int) edgeButtons.size();
+    for (auto& b : edgeButtons)
+        b.setBounds (edgesRow.removeFromLeft (edgeWidth));
     meshView.setBounds (left);
     generic.setBounds (r);
 }
