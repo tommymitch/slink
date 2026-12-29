@@ -26,5 +26,5 @@ open build/plugin/Slink_artefacts/Release/Standalone/Slink.app
 The VST3 is at `build/plugin/Slink_artefacts/Release/VST3/Slink.vst3`. To have it copied to `~/Library/Audio/Plug-Ins/VST3` on every build, configure with `-DSLINK_COPY_PLUGIN_AFTER_BUILD=ON`. For an Xcode project, use `cmake -B build-xcode -G Xcode`.
 
 - `core/`: SlinkCore, the JUCE-free physics library (`Topology`, `State`, `step()`, `Voice`)
-- `bench/`: `slink_bench`, engine cost against the audio-callback budget
+- `bench/`: `slink_bench`, cost of the physics and of the whole plugin against the audio-callback budget
 - `plugin/`: the Slink synth (Standalone + VST3): parameters, MIDI and a generic editor with an on-screen keyboard

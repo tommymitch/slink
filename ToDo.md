@@ -64,14 +64,15 @@ So each later stage can be judged by ear as well as by benchmark numbers.
 - [x] Gather step checked against a double-precision scatter reference (spider-cross settled and built, and a grid mesh that takes the generic row-width path; homing, gravity, smoothing on) and the local parity test (gentle hit now 90 dB signal-to-error, was 79 dB).
 - [ ] Possible further gains if needed: the smoothing pass (~30% of the step) could be folded into the spring gather if smoothing becomes a force (stage 1c item), since both read the same neighbours; `minCompression` could be compiled out when off.
 
-### Stage 3: Slink plugin (builds on the 1b target)
+### Stage 3: Slink plugin (builds on the 1b target) ✅
 - [x] Physics rate derived from the host sample rate (fixed rates, or "audio rate" = the host's rate)
 - [x] Parameters through APVTS, applied in `processBlock` (work with the editor closed)
 - [x] Parameters: physics rate, integrator, spring, mass, friction, smoothing, homing ("still"), drift, gravity, velocity sensitivity (speed left out, see stage 1c)
 - [x] Correct MIDI handling: iterate all events sample-accurately, note-off with last-note priority, all-sound-off resets
 - [x] GUI → audio command FIFO: `plugin/Source/CommandQueue.h` (grab, drag, release, reset; lock-free, fixed size, drags dropped when it's half full so grab/release always fit). The audio → GUI position snapshot is `plugin/Source/MeshSnapshot.h`
 - [x] Output protection: a soft clipper after the gain (`slink/SoftClip.h`), untouched below 0.7, never past full scale. Normal notes at the default gain peak around 0.4.
-- [ ] Benchmark the real `processBlock` (via the plugin's processor in `slink_bench`)
+- [x] Benchmark the real `processBlock`: engines `plugin`, `plugin-ts` and `plugin-heavy` in `slink_bench` (stereo, MIDI, parameters, gain, clipper, mesh snapshot; no editor open). The plugin adds about 3 µs or less per 64-sample block to the physics (audio rate: 26.5% against 26.3%). `plugin-heavy` turns on every optional pass (homing, gravity, force field, smoothing and neighbour damping together) with a knob and the touch moving every block: about 1.45x the default cost, 38% mean and 47% max. The Intel build under Rosetta, as in Live 10, costs about 1.4x native: 37% mean and 51% max by default, 54% and 69% for `plugin-heavy`.
+- [x] Missed deadlines (`--paced`, audio rate): none in the Intel runs. Native `plugin-heavy` at 512 samples had one 129% block in one run; it did not recur in four more runs with the Mac kept awake (max 51%), so probably the system rather than the plugin. At 64 samples paced runs peak at 91-96%, mostly CPU clock-down (see stage 2), so there is little room for other plugins at audio rate: 4 kHz peaks at 43% by default, 63% heavy (Intel).
 - [x] Validate with pluginval: 1.0.4 passes at strictness 5 and 10 (VST3). Steinberg's own VST3 validator, which pluginval can call, has not been run.
 
 ### Stage 4: editor and interaction
@@ -102,6 +103,9 @@ cmake --build build --target slink_bench
 build/bench/slink_bench_artefacts/Release/slink_bench --label "stageN-what-changed"
 ```
 
+Engines: `slink-core`, `slink-core-ts` (physics only), `plugin`, `plugin-ts`, `plugin-heavy` (the real `processBlock`); `--list` describes them. Intel builds add `-x86_64` to the label.
+Keep the Mac awake during `--paced` runs (`caffeinate -i build/bench/...`): sleep shows up as a missed deadline.
+
 Options: `--engines`, `--rates 60,1000,4000,48000`, `--blocks 64,128,256,512`, `--seconds`, `--paced`, `--no-csv`, `--list`.
 
 By default blocks run back-to-back on a high-priority thread, which measures what the code costs. `--paced` runs like a host's audio thread (real-time, one block per block period); its load mostly reflects CPU clock-down between blocks, so use it to check for missed deadlines rather than to compare code.
@@ -131,3 +135,7 @@ The **max** column matters most, because one late block is an audible dropout. I
 | 2 | slink-core | 4 kHz | 64 | 2.12% | 2.65% | 3.20% | |
 | 2 | slink-core | 48 kHz (audio rate) | 64 | **25.1%** | 27.6% | 31.6% | **Goal met.** Gathered neighbour rows, interleaved `Vec2`, displacement storage: ~5.2 µs per step (1.5x faster). Time-scaled the same. Stage 1 code on the same thread: 37.9% / 43.7% / 107% |
 | 2 | slink-core | 48 kHz (audio rate) | 64 | 60-73% | 74-89% | 75-97% | `--paced` (host-like). Stage 1 code: 73-75% / 83-108% / 84-122%. Dominated by CPU clock-down between blocks (see stage 2) |
+| 3 | plugin | 48 kHz (audio rate) | 64 | 26.5% | 29.6% | 33.8% | The real `processBlock`. `slink-core` in the same run: 26.3% / 28.9% / 31.4%. Time-scaled the same |
+| 3 | plugin-heavy | 48 kHz (audio rate) | 64 | 38.1% | 42.4% | 47.1% | Every optional pass on, knob and touch moving |
+| 3 | plugin | 48 kHz (audio rate) | 64 | 37.5% | 42.8% | 50.9% | Intel build under Rosetta (as in Live 10) |
+| 3 | plugin-heavy | 48 kHz (audio rate) | 64 | 54.5% | 61.8% | 68.8% | Intel build under Rosetta |

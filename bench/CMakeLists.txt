@@ -6,7 +6,16 @@ juce_generate_juce_header(slink_bench)
 
 target_sources(slink_bench PRIVATE
     main.cpp
-    SlinkCoreEngine.cpp)
+    SlinkCoreEngine.cpp
+    PluginEngine.cpp)
+
+# The plugin's own sources, compiled in directly: linking its static library would
+# bring a second copy of the JUCE modules.
+target_sources(slink_bench PRIVATE
+    ../plugin/Source/Parameters.cpp
+    ../plugin/Source/PluginProcessor.cpp
+    ../plugin/Source/PluginEditor.cpp
+    ../plugin/Source/MeshView.cpp)
 
 # Optional local-only reference model (not in the repository). If present it is
 # compiled in as the "refmodel" engine for comparison.
@@ -17,13 +26,12 @@ endif()
 
 target_compile_definitions(slink_bench PRIVATE
     SLINK_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    JucePlugin_Name="Slink"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0)
 
 target_link_libraries(slink_bench PRIVATE
     SlinkCore
-    juce::juce_core
-    juce::juce_graphics
-    juce::juce_audio_basics
+    juce::juce_audio_utils
     juce::juce_recommended_config_flags
     juce::juce_recommended_lto_flags)

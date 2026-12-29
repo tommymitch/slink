@@ -54,6 +54,9 @@ std::unique_ptr<Engine> createRefModelEngine();
 #endif
 std::unique_ptr<Engine> createSlinkCoreEngine();
 std::unique_ptr<Engine> createSlinkCoreTimeScaledEngine();
+std::unique_ptr<Engine> createPluginEngine();
+std::unique_ptr<Engine> createPluginTimeScaledEngine();
+std::unique_ptr<Engine> createPluginHeavyEngine();
 
 std::vector<EngineInfo> allEngines()
 {
@@ -65,6 +68,9 @@ std::vector<EngineInfo> allEngines()
 
     engines.push_back ({ "slink-core",    "SlinkCore SoA mesh (50x15 spider-cross), legacy integrator",      createSlinkCoreEngine });
     engines.push_back ({ "slink-core-ts", "SlinkCore SoA mesh (50x15 spider-cross), time-scaled integrator", createSlinkCoreTimeScaledEngine });
+    engines.push_back ({ "plugin",        "The plugin's processBlock(), default settings",                   createPluginEngine });
+    engines.push_back ({ "plugin-ts",     "The plugin's processBlock(), time-scaled",                        createPluginTimeScaledEngine });
+    engines.push_back ({ "plugin-heavy",  "The plugin's processBlock(), all forces, touch and a moving knob", createPluginHeavyEngine });
 
     return engines;
 }
@@ -316,6 +322,12 @@ int main (int argc, char** argv)
     Options o;
     if (! parseArgs (argc, argv, o))
         return 1;
+
+    juce::ScopedJuceInitialiser_GUI juceInitialiser;   // the plugin's parameters need a message manager
+
+   #if defined (__x86_64__)
+    o.label += "-x86_64";    // results.csv: keep Intel builds (or Rosetta) apart from native ones
+   #endif
 
     if (o.paced)
         o.label += "-paced";   // results.csv: keep paced runs apart from back-to-back ones
