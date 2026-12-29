@@ -15,6 +15,15 @@ namespace
             return 0.5;
         return 0.5 * referencePhysicsRateHz / std::max (physicsRateHz, 1.0);
     }
+
+    // How the time-scaled stability limit (and the damping that goes with it)
+    // falls as the rate rises.
+    double rateFactor (const Params& p, double physicsRateHz)
+    {
+        if (p.integrator == Integrator::legacy)
+            return 1.0;
+        return std::min (1.0, std::pow (referencePhysicsRateHz / std::max (physicsRateHz, 1.0), 0.4));
+    }
 }
 
 float maxStableSpringConstant (const Params& p, double physicsRateHz) noexcept
@@ -28,9 +37,7 @@ float maxStableSpringConstant (const Params& p, double physicsRateHz) noexcept
     // These constants were validated over 720 cases (both modes, 30 Hz to
     // 48 kHz, k up to 1e7, m 0.1-10, smoothing 0-0.1, light and heavy damping).
     const double smoothingFactor = std::clamp ((double) p.smoothing / 0.01, 0.0, 1.0);
-    double c = 0.1 + 0.1 * smoothingFactor;    // 0.2 at smoothing >= 0.01: exactly the k = 0.8 default
-    if (p.integrator == Integrator::timeScaled)
-        c *= std::min (1.0, std::pow (referencePhysicsRateHz / std::max (physicsRateHz, 1.0), 0.4));
+    const double c = (0.1 + 0.1 * smoothingFactor) * rateFactor (p, physicsRateHz);   // 0.2 at smoothing >= 0.01: exactly the k = 0.8 default
 
     const double dt = stepDt (p, physicsRateHz);
     return (float) (std::max ((double) p.mass, 1.0e-6) * c / (dt * dt));
@@ -55,6 +62,16 @@ StepParams resolve (const Params& p, double physicsRateHz)
     // K <= 0.5 and C <= 1.42 stay well inside the stable range at dt = 0.5.
     s.homingK = 0.5f * std::clamp (p.homing, 0.0f, 1.0f);
     s.homingC = 2.0f * std::sqrt (s.homingK);
+
+    if (p.stabilityGuard && p.springsOn)
+    {
+        // Measured with maximum-velocity hits at the k limit and no smoothing:
+        // free edges need the most. 0.003 per step still left 2 hits in 8 ringing
+        // for ever, 0.004 settled them all; 0.005 leaves some margin.
+        const double lackOfSmoothing = 1.0 - (double) std::clamp (p.smoothing / 0.01f, 0.0f, 1.0f);   // in float: exactly 0 at the default
+        const double nearLimit = std::clamp ((double) s.springConstant / (double) maxStableSpringConstant (p, physicsRateHz), 0.0, 1.0);
+        s.neighbourDamping = (float) (0.005 * lackOfSmoothing * nearLimit * rateFactor (p, physicsRateHz));
+    }
 
     if (p.integrator == Integrator::legacy)
     {
@@ -232,6 +249,32 @@ namespace
         }
     }
 
+    /** 4. Neighbour damping: a friction force between connected lumps. Unlike
+        smoothing it acts on velocity only, so it can't hold a mesh out of balance,
+        and it doesn't slow a mesh that moves as a whole. */
+    template <typename RowWidth>
+    void dampNeighbours (const Topology& t, State& s, float amount, RowWidth rowWidth) noexcept
+    {
+        const auto n = t.numLumps;
+        const Vec2* __restrict v = s.vel.data();
+        Vec2* __restrict out = s.next.data();   // free to use once disp is written
+        const std::uint16_t* rows = t.row.data();
+        const Vec2* __restrict accelMask = s.accelMask.data();
+        const float* __restrict moveMask = s.moveMask.data();
+        const auto width = (float) (std::uint32_t) rowWidth;
+        const float perSpring = amount / width;
+
+        for (std::uint32_t i = 0; i < n; ++i)
+        {
+            const std::uint16_t* r = rows + (std::size_t) i * (std::uint32_t) rowWidth;
+            // The same weight for every spring, so momentum is conserved. Unused
+            // slots point at i, so they add v_i - v_i = 0.
+            const Vec2 pull = sumSlots (v, r, 0, rowWidth) - width * v[i];
+            out[i] = v[i] + (perSpring * moveMask[i]) * (pull * accelMask[i]);
+        }
+        std::swap (s.vel, s.next);   // swaps buffers only: no allocation
+    }
+
     template <typename NlWidth, typename LinWidth>
     void stepWith (const Topology& t, State& s, const StepParams& p, NlWidth nlWidth, LinWidth linWidth) noexcept
     {
@@ -255,6 +298,14 @@ namespace
         else
         {
             std::swap (s.disp, s.next);   // swaps buffers only: no allocation
+        }
+
+        if (p.neighbourDamping > 0.0f)
+        {
+            if constexpr (std::is_same_v<NlWidth, Dynamic>)
+                dampNeighbours (t, s, p.neighbourDamping, Dynamic { t.rowWidth });
+            else
+                dampNeighbours (t, s, p.neighbourDamping, Fixed<(std::uint32_t) NlWidth {} + (std::uint32_t) LinWidth {}> {});
         }
     }
 }

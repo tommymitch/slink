@@ -217,6 +217,42 @@ void stabilityGuardHolds (slink::Integrator integrator, double physicsRate)
     CHECK (energy() < std::max (0.01 * after, 1.0e-9));
 }
 
+// With no smoothing, a hard-hit mesh at the k limit must still die away in every
+// edge mode. (Without neighbour damping its energy grows instead.)
+void settlesWithoutSmoothing (slink::EdgeMode edges)
+{
+    slink::Voice v (slink::makeSpiderCross());
+    v.prepare (48000.0, 1000.0);
+    CHECK (v.getStepParams().neighbourDamping == 0.0f);   // none at the default settings
+    slink::Params p;
+    p.smoothing = 0.0f;
+    v.setParams (p);
+    v.velocitySensitivity = 1.0f;
+    v.setEdgeMode (edges);
+    CHECK (v.getStepParams().neighbourDamping > 0.0f);
+
+    std::vector<float> out (480);
+    const auto energyAfter = [&] (int blocks)
+    {
+        for (int b = 0; b < blocks; ++b)
+            v.render (out.data(), 480);
+        double e = 0.0;
+        for (auto w : v.getState().vel)
+            e += (double) dot (w, w);
+        return e;
+    };
+
+    for (int hit = 0; hit < 6; ++hit)   // each is different noise: too little damping fails only some
+    {
+        v.reset();
+        v.noteOn (60, 1.0f);
+        const double early = energyAfter (100);   // 1 s
+        const double late = energyAfter (2000);   // + 20 s
+        CHECK (allFinite (v.getState().disp));
+        CHECK (late < 1.0e-2 * early);
+    }
+}
+
 // Homing is a damped spring to home: after a hit, the mesh returns to rest with
 // zero velocity (the reference model's position blend left a residual velocity).
 void homingComesToRest()
@@ -962,6 +998,9 @@ int main()
         { "stability guard (legacy, 48 kHz)",          [] { stabilityGuardHolds (slink::Integrator::legacy, 48000.0); } },
         { "stability guard (time-scaled, 250 Hz)",     [] { stabilityGuardHolds (slink::Integrator::timeScaled, 250.0); } },
         { "stability guard (time-scaled, 48 kHz)",     [] { stabilityGuardHolds (slink::Integrator::timeScaled, 48000.0); } },
+        { "settles without smoothing (pinned)",        [] { settlesWithoutSmoothing (slink::EdgeMode::pinned); } },
+        { "settles without smoothing (free)",          [] { settlesWithoutSmoothing (slink::EdgeMode::free); } },
+        { "settles without smoothing (floating)",      [] { settlesWithoutSmoothing (slink::EdgeMode::floating); } },
         { "homing comes to rest",                      homingComesToRest },
         { "excitations and scan modes",                excitationsAndScanModes },
         { "free edges round trip",                     freeEdgesRoundTrip },

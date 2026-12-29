@@ -13,7 +13,7 @@ This file records the design decisions; `ToDo.md` tracks the work.
 | Polyphony | Not yet. Keep `State` separate from `Topology` so voices can share one mesh later. |
 | Mesh shapes | Spider-cross 50×15 first (the reference model's default). Other and new shapes later. |
 | Rest shape | Meshes are settled to force balance at build time (`settleRestShape()`) and measured from that shape, so they sit perfectly still until excited. `balanceRestShape()` then makes the settled shape an exact equilibrium of `step()` in float arithmetic for the free lumps (zero force at zero displacement); constrained lumps keep their real rest force, which pulls them in when they are freed (`EdgeMode::free`). `heldRestForce` balances them too, standing in for the pins (`EdgeMode::floating`). Smoothing acts on displacement from rest. `RestShape::built` reproduces the reference model, which starts out of balance. |
-| Stability guard | The spring constant is clamped to an empirical limit `m * c / dt^2`, which depends on smoothing, time mode and physics rate (`maxStableSpringConstant()`). The time-scaled limit shrinks at high rates because damping and smoothing per step shrink. The user-facing value is kept; the editor shows when the guard is limiting it. |
+| Stability guard | The spring constant is clamped to an empirical limit `m * c / dt^2`, which depends on smoothing, time mode and physics rate (`maxStableSpringConstant()`). The time-scaled limit shrinks at high rates because damping and smoothing per step shrink. The user-facing value is kept; the editor shows when the guard is limiting it. Below the default smoothing it also adds slight friction between neighbouring lumps (`neighbourDamping`), without which hard hits near the limit gain energy and never settle. |
 | Homing | A critically damped spring to home (force, in the integrate loop), not the reference model's position blend, which left a non-decaying velocity. The loop is compiled with and without it, so it is free when off. Smoothing is still a position blend (see ToDo stage 1c). |
 | Future | A 3D sphere, scanned over its surface while it spins (see ToDo backlog). Keep the core's vector maths easy to extend from 2D to 3D. |
 
@@ -42,7 +42,7 @@ Slink/
 
 1. **gather springs**: each lump sums its own spring forces from its row. No two lumps write the same force, so there are no scatter conflicts, and rows of the spider-cross's width are unrolled at compile time (a generic path handles other widths).
 2. **integrate** (symplectic Euler, gravity, homing, walls) from `disp` into `next`: no gathers, so it vectorises.
-3. **smooth**: gathers each lump's neighbour average from `next` and writes the result back to `disp` (swaps the buffers when smoothing is off).
+3. **smooth**: gathers each lump's neighbour average from `next` and writes the result back to `disp` (swaps the buffers when smoothing is off). Below the default smoothing, a fourth pass (**dampNeighbours**) gathers neighbour velocities the same way.
 
 Stage 1 scattered each spring's force onto both ends and smoothed through variable-length CSR loops; the gather form is 1.5x faster (stage 2, `ToDo.md`).
 

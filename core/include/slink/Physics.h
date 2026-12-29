@@ -43,7 +43,7 @@ struct Params
     float gravityY       = 0.0f;
     bool  springsOn      = true;      // false = "drift" (springs exert no force)
     Integrator integrator = Integrator::legacy;
-    bool  stabilityGuard = true;      // clamp k to maxStableSpringConstant() (off only for experiments)
+    bool  stabilityGuard = true;      // clamp k to maxStableSpringConstant() and add neighbour damping (off only for experiments)
     float minCompression = 0.0f;      // >0: springs stop stiffening when crushed below this fraction of rest length (0 = off)
 
     // Exact on purpose: any change at all must be noticed.
@@ -70,6 +70,7 @@ struct StepParams
     float homingK;       // homing spring (acceleration per unit displacement)
     float homingC;       // homing damping (critical: 2 sqrt(homingK))
     float smoothing;
+    float neighbourDamping;  // 0..1: how far each velocity moves towards its neighbours' (see resolve())
     float wallBounce;
     float minCompression;
     bool  springsOn;
@@ -88,12 +89,17 @@ inline constexpr double referencePhysicsRateHz = 60.0;
 float maxStableSpringConstant (const Params& params, double physicsRateHz) noexcept;
 
 /** Resolves params for a physics rate. The spring constant is clamped to
-    maxStableSpringConstant(), so no parameter combination can blow up. */
+    maxStableSpringConstant(), so no parameter combination can blow up.
+
+    With less smoothing than the default, a little damping between neighbours is
+    added as well: near the k limit the integrator otherwise feeds energy into a
+    hard-hit mesh faster than friction removes it, and it never settles. It is
+    zero from the default smoothing up, and falls with k. */
 StepParams resolve (const Params& params, double physicsRateHz);
 
 /** Advances the mesh by one physics step. Allocation-free.
     Order (as in the reference model): spring forces -> integrate (with gravity
-    and homing forces) + walls -> smoothing.
+    and homing forces) + walls -> smoothing -> neighbour damping (if any).
 
     Each lump gathers its own spring forces and smoothing average from its
     neighbour row (Topology::row), so the loops have no write conflicts and a
